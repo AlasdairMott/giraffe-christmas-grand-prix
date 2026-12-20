@@ -11,12 +11,23 @@ import {
   processImportedGeometry,
 } from "./utils";
 import { rpc } from "@gi-nx/iframe-sdk";
+import { CityLayout, layoutCity } from "./layout";
 
 export const SCALE = 15;
+// Giraffe models are z-up; the game is y-up
+const CITY_ROTATION = new THREE.Euler(-Math.PI / 2, 0, 0);
+const NUMBER_OF_GIFTS = 200;
 
-export const CityScene = () => {
-  const [gltfData, setGltfData] = useState<THREE.Mesh[]>(); // State to hold GLB data
-  const [bboxScene, setBboxScene] = useState<THREE.Box3>();
+export const CityScene = ({
+  onSpawn,
+}: {
+  // where the sled should start, once the city has loaded
+  onSpawn: (spawn: THREE.Vector3) => void;
+}) => {
+  const [city, setCity] = useState<{
+    meshes: THREE.Mesh[];
+    layout: CityLayout;
+  }>();
 
   const textures = {
     highrise: useTexture(getBuildingTextureUrls()).map((t) =>
@@ -41,22 +52,29 @@ export const CityScene = () => {
 
         processImportedGeometry(group, textures);
 
-        setGltfData(meshes);
+        // Move into the game world to lay things out on top of the city.
+        // The JSX group below applies the same transform when React
+        // re-parents the meshes into it.
+        group.scale.setScalar(SCALE);
+        group.rotation.copy(CITY_ROTATION);
+        group.updateMatrixWorld(true);
+        const layout = layoutCity(meshes, NUMBER_OF_GIFTS);
 
-        const sceneBox = new THREE.Box3().setFromObject(group);
-
-        setBboxScene(sceneBox);
+        setCity({ meshes, layout });
+        onSpawn(layout.spawn);
       });
     });
   }, []);
 
+  const floorY = city?.layout.floorY ?? 0;
+
   return (
     <>
-      {gltfData && (
+      {city && (
         <>
-          <group scale={SCALE} rotation={[-Math.PI / 2, 0, 0]}>
-            {gltfData.map((mesh, index) => {
-              if (mesh.userData.isRoad === true) {
+          <group scale={SCALE} rotation={CITY_ROTATION}>
+            {city.meshes.map((mesh, index) => {
+              if (mesh.userData.surface === "road") {
                 return (
                   <primitive
                     key={index}
@@ -79,21 +97,24 @@ export const CityScene = () => {
               }
             })}
           </group>
+          <Trees trees={city.layout.trees} />
+          <Ramps ramps={city.layout.ramps} />
+          <Gifts points={city.layout.gifts} />
         </>
       )}
       <RigidBody type="fixed" colliders={false}>
-        {/* A 20m-deep slab with its top at y=0, not a hull of the flat plane.
-            Physics steps by frame time (up to 0.5s at once), so on a slow frame
-            the falling sled moves metres in one step and passes straight
-            through a zero-thickness floor. */}
+        {/* A 20m-deep slab with its top at the floor, not a hull of the flat
+            plane. Physics steps by frame time (up to 0.5s at once), so on a
+            slow frame the falling sled moves metres in one step and passes
+            straight through a zero-thickness floor. */}
         <CuboidCollider
           args={[500, 10, 500]}
-          position={[0, -10, 0]}
+          position={[0, floorY - 10, 0]}
           friction={0.5}
           restitution={0.5}
         />
         <Plane
-          position={[0, 0, 0]}
+          position={[0, floorY, 0]}
           rotation={[-Math.PI / 2, 0, 0]}
           castShadow={false}
           receiveShadow={false}
@@ -107,13 +128,69 @@ export const CityScene = () => {
           />
         </Plane>
       </RigidBody>
-      {/* <RigidBody>
-        
-      </RigidBody> */}
-      {bboxScene && <Gifts numberOfGifts={200} bboxScene={bboxScene} />}
     </>
   );
 };
+
+// Sizes in game-world metres; the sled is about 1.7m long.
+const TREE_GEOMETRY = new THREE.ConeGeometry(0.8, 3.2, 5).translate(0, 1.6, 0);
+const TREE_MATERIAL = new THREE.MeshStandardMaterial({ color: "#33aa33" });
+const RAMP_WIDTH = 4;
+const RAMP_LENGTH = 5;
+const RAMP_HEIGHT = 1.5;
+const RAMP_GEOMETRY = createWedge(RAMP_WIDTH, RAMP_LENGTH, RAMP_HEIGHT);
+const RAMP_MATERIAL = new THREE.MeshStandardMaterial({ color: "#ff0000" });
+
+// A right-angled wedge rising along +x, centred on the origin at its base.
+function createWedge(width: number, length: number, height: number) {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0);
+  shape.lineTo(length, 0);
+  shape.lineTo(length, height);
+  shape.lineTo(0, 0);
+  return new THREE.ExtrudeGeometry(shape, {
+    steps: 1,
+    depth: width,
+    bevelEnabled: false,
+  }).translate(-length / 2, 0, -width / 2);
+}
+
+const Trees = ({ trees }: { trees: CityLayout["trees"] }) => (
+  <>
+    {trees.map((tree, i) => (
+      <RigidBody key={i} type="fixed" colliders="hull" position={tree.position}>
+        <mesh
+          geometry={TREE_GEOMETRY}
+          material={TREE_MATERIAL}
+          scale={tree.scale}
+          castShadow
+          receiveShadow
+        />
+      </RigidBody>
+    ))}
+  </>
+);
+
+const Ramps = ({ ramps }: { ramps: CityLayout["ramps"] }) => (
+  <>
+    {ramps.map((ramp, i) => (
+      <RigidBody
+        key={i}
+        type="fixed"
+        colliders="hull"
+        position={ramp.position}
+        rotation={[0, ramp.yaw, 0]}
+      >
+        <mesh
+          geometry={RAMP_GEOMETRY}
+          material={RAMP_MATERIAL}
+          castShadow
+          receiveShadow
+        />
+      </RigidBody>
+    ))}
+  </>
+);
 
 type Gift = {
   color: string;
@@ -125,40 +202,21 @@ type Gift = {
 const bellSound = new Audio("/bell.mp3");
 // bellSound.volume = 1.0;
 
-const Gifts = ({
-  numberOfGifts,
-  bboxScene,
-}: {
-  numberOfGifts: number;
-  bboxScene: THREE.Box3;
-}) => {
+const Gifts = ({ points }: { points: THREE.Vector3[] }) => {
   const [giftLocations, setGiftLocations] = useState<Gift[]>([]);
   const [collected, setCollected] = useState<CollectedGift[]>([]);
   // const bellSoundRef = useRef<THREE.PositionalAudio>(null);
 
   useEffect(() => {
-    const locations: Gift[] = [];
-
-    const getRandomVector = () => {
-      const x =
-        (THREE.MathUtils.randFloat(bboxScene.min.x, bboxScene.max.x) * SCALE) /
-        2;
-      const z =
-        (THREE.MathUtils.randFloat(bboxScene.min.z, bboxScene.max.z) * SCALE) /
-        2;
-      return new THREE.Vector3(x, 0.4, z);
-    };
-
-    for (let i = 0; i < numberOfGifts; i++) {
-      locations.push({
+    setGiftLocations(
+      points.map((location, i) => ({
         color: getRandomColor(),
-        location: getRandomVector(),
+        location,
         index: i,
         rotation: Math.random() * Math.PI * 2,
-      });
-    }
-    setGiftLocations(locations);
-  }, [bboxScene, numberOfGifts]);
+      }))
+    );
+  }, [points]);
 
   // for each location render a mesh and a collider
   return (
@@ -290,6 +348,8 @@ const Collection = ({
     () => gift.location.clone().setY(gift.location.y + POP_HEIGHT),
     [gift]
   );
+  // gifts float 0.4m over whatever they were placed on; confetti lands there
+  const groundY = gift.location.y - 0.4 + 0.01;
 
   useFrame((_, delta) => {
     // clamp so a dropped frame doesn't teleport everything
@@ -338,8 +398,8 @@ const Collection = ({
           p.rotation.x += p.spin.x * dt;
           p.rotation.y += p.spin.y * dt;
           p.rotation.z += p.spin.z * dt;
-          if (p.position.y < 0.01) {
-            p.position.y = 0.01;
+          if (p.position.y < groundY) {
+            p.position.y = groundY;
             p.rotation.set(-Math.PI / 2, 0, p.rotation.z);
             p.landed = true;
           }

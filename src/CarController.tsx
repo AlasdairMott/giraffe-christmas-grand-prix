@@ -21,65 +21,84 @@ import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { Controls } from "./enums";
 import { Sled } from "./Sled";
 
-export function CarController() {
+const DEFAULT_SPAWN = new THREE.Vector3(0, 3, 0);
+
+export function CarController({ spawn }: { spawn?: THREE.Vector3 }) {
   const [sub, get] = useKeyboardControls<Controls>();
   const rigidBody = useRef<RapierRigidBody>(null);
   const camera = useRef<THREE.PerspectiveCamera>(null);
   const orbit = useRef<OrbitControlsImpl>(null);
   const [isOrbit, setIsOrbit] = useState(false);
   const shadow = useRef<THREE.Group>(null);
+  const lean = useRef<THREE.Group>(null);
+  const giraffe = useRef<THREE.Mesh>(null);
+  const giraffeLean = useRef({ angle: 0, velocity: 0 });
+
+  // put the sled at the spawn point, at rest and upright
+  const respawn = () => {
+    const body = rigidBody.current;
+    if (!body) {
+      return;
+    }
+    body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    const point = spawn ?? DEFAULT_SPAWN;
+    body.setTranslation(point, true);
+    body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
+    body.resetForces(true);
+    body.resetTorques(true);
+    // snap the camera behind (heading is +z after the reset) rather than
+    // letting it fly in from wherever it was, through the buildings
+    camera.current?.position.set(point.x, point.y + 2, point.z - 5);
+  };
+  const respawnRef = useRef(respawn);
+  respawnRef.current = respawn;
+
+  // The sled is created before the city arrives and would otherwise be left
+  // wherever it fell: under terrain or inside a building.
+  useEffect(() => {
+    if (spawn) {
+      respawnRef.current();
+    }
+  }, [spawn]);
 
   useEffect(() => {
-    sub(
-      (state) => state.reset,
-      (pressed) => {
-        if (pressed) {
-          // reset the car
-          if (!rigidBody.current) {
-            return;
+    // each sub returns an unsubscribe; without them, every re-run of this
+    // effect (and StrictMode's double run) stacks another handler
+    const unsubscribes = [
+      sub(
+        (state) => state.reset,
+        (pressed) => {
+          if (pressed) {
+            respawnRef.current();
           }
-
-          rigidBody.current.setAngvel({ x: 0, y: 0, z: 0 }, true);
-          rigidBody.current.setLinvel({ x: 0, y: 0, z: 0 }, true);
-          rigidBody.current.setTranslation({ x: 0, y: 0, z: 0 }, true);
-          rigidBody.current.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
-          rigidBody.current.resetForces(true);
-          rigidBody.current.resetTorques(true);
         }
-      }
-    );
+      ),
 
-    sub(
-      (state) => state.jump,
-      (pressed) => {
-        if (pressed) {
-          // jump
-          if (!rigidBody.current) {
-            return;
+      sub(
+        (state) => state.jump,
+        (pressed) => {
+          if (pressed) {
+            // jump
+            if (!rigidBody.current) {
+              return;
+            }
+
+            rigidBody.current.applyImpulse({ x: 0, y: 1.1, z: 0 }, true);
           }
-
-          rigidBody.current.applyImpulse({ x: 0, y: 1.1, z: 0 }, true);
         }
-      }
-    );
+      ),
 
-    sub(
-      (state) => state.right,
-      (pressed) => {
-        if (pressed) {
-          // pass into car the prop handle turn right
+      sub(
+        (state) => state.orbit,
+        (pressed) => {
+          if (pressed) {
+            setIsOrbit(!isOrbit);
+          }
         }
-      }
-    );
-
-    sub(
-      (state) => state.orbit,
-      (pressed) => {
-        if (pressed) {
-          setIsOrbit(!isOrbit);
-        }
-      }
-    );
+      ),
+    ];
+    return () => unsubscribes.forEach((unsubscribe) => unsubscribe());
   }, [isOrbit, sub]);
 
   const { world, rapier } = useRapier();
@@ -99,24 +118,49 @@ export function CarController() {
       boost: keys.shift,
     };
 
-    // grounded if something solid is just below the runners
+    // one ray down: grounded if it hits just below the runners, and the
+    // hit height is where the shadow goes
     const position = vec3(body.translation());
     const ray = new rapier.Ray(
       { x: position.x, y: position.y + 0.25, z: position.z },
       { x: 0, y: -1, z: 0 }
     );
+    const hit = world.castRay(
+      ray,
+      SHADOW_RAY_LENGTH,
+      true,
+      rapier.QueryFilterFlags.EXCLUDE_SENSORS,
+      undefined,
+      undefined,
+      body
+    );
     const grounded =
-      world.castRay(
-        ray,
-        0.25 + GROUND_CLEARANCE,
-        true,
-        rapier.QueryFilterFlags.EXCLUDE_SENSORS,
-        undefined,
-        undefined,
-        body
-      ) !== null;
+      hit !== null && hit.timeOfImpact <= 0.25 + GROUND_CLEARANCE;
 
     const heading = driveSled(body, input, grounded, dt);
+
+    // Lean into turns, by how hard the sled is being pushed sideways.
+    // Sideways (centripetal) acceleration = forward speed × yaw rate. tanh
+    // eases it towards MAX_LEAN rather than hitting a hard stop.
+    const along = vec3(body.linvel()).dot(heading);
+    const sideways = along * body.angvel().y;
+    const targetLean = -MAX_LEAN * Math.tanh(sideways / LEAN_FULL_ACCEL);
+    if (lean.current) {
+      lean.current.rotation.z +=
+        (targetLean - lean.current.rotation.z) *
+        (1 - Math.exp(-LEAN_RESPONSE * dt));
+    }
+    // The giraffe leans further, on a damped spring, so it lags and
+    // overshoots a little when the turn starts and ends.
+    const g = giraffeLean.current;
+    g.velocity +=
+      ((targetLean * GIRAFFE_EXTRA_LEAN - g.angle) * GIRAFFE_STIFFNESS -
+        g.velocity * GIRAFFE_DAMPING) *
+      dt;
+    g.angle += g.velocity * dt;
+    if (giraffe.current) {
+      giraffe.current.rotation.z = g.angle;
+    }
 
     // follow from behind using heading only, so the camera doesn't roll
     // or pitch when the sled tips over a ramp
@@ -132,9 +176,13 @@ export function CarController() {
       orbit.current.target.lerp(position, follow);
     }
 
-    // shadow y position
+    // shadow on whatever is below; hidden if nothing is in range
     if (shadow.current) {
-      shadow.current.position.set(position.x, 0.01, position.z);
+      shadow.current.visible = hit !== null;
+      if (hit) {
+        const groundY = position.y + 0.25 - hit.timeOfImpact;
+        shadow.current.position.set(position.x, groundY + 0.01, position.z);
+      }
     }
   });
 
@@ -158,10 +206,18 @@ export function CarController() {
         ref={rigidBody}
         includeInvisible
         density={2.0}
-        position={[0, 3, 0]}
+        position={DEFAULT_SPAWN}
         angularDamping={0.9}
+        // Continuous collision detection: sweeps the sled's motion between
+        // steps. Terrain and buildings are zero-thickness triangle meshes, and
+        // a step can be up to 0.5s (the long frame while the city's colliders
+        // are built, a tab switch), which is enough to fall or drive through.
+        ccd
       >
-        <Sled scale={0.2} />
+        {/* visual only: the collider below doesn't lean */}
+        <group ref={lean}>
+          <Sled scale={0.2} giraffeRef={giraffe} />
+        </group>
         <MeshCollider type="hull">
           <CarCollision scale={0.2} visible={false} />
         </MeshCollider>
@@ -195,6 +251,15 @@ const UPRIGHT_STIFFNESS = 25; // spring pulling pitch and roll back to level
 const UPRIGHT_DAMPING = 6;
 const GROUND_CLEARANCE = 0.15; // ray length below the runners that still counts as grounded
 const CAMERA_FOLLOW = 4.7; // matches the old 0.075 lerp per frame at 60fps
+const SHADOW_RAY_LENGTH = 50;
+
+// Lean (visual only). Full lock at 12 m/s is about 29 m/s² sideways.
+const MAX_LEAN = 0.4; // rad, ~23°
+const LEAN_FULL_ACCEL = 20; // m/s² sideways for ~76% of MAX_LEAN
+const LEAN_RESPONSE = 8; // how quickly the sled settles into its lean
+const GIRAFFE_EXTRA_LEAN = 0.6; // giraffe leans this much more than the sled
+const GIRAFFE_STIFFNESS = 120;
+const GIRAFFE_DAMPING = 12; // below critical (~22), so it overshoots a little
 
 const UP = new THREE.Vector3(0, 1, 0);
 

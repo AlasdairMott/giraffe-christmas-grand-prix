@@ -4,10 +4,12 @@ import { useEffect, useState } from "react";
 import { Controls } from "./enums";
 import { CityScene } from "./CityScene";
 import { CarController } from "./CarController";
+import * as THREE from "three";
 
 export const PhysicsScene = () => {
   const [sub] = useKeyboardControls<Controls>();
   const [isDebug, setIsDebug] = useState(false);
+  const [spawn, setSpawn] = useState<THREE.Vector3>();
 
   useEffect(() => {
     sub(
@@ -22,8 +24,8 @@ export const PhysicsScene = () => {
 
   return (
     <Physics timeStep="vary" debug={isDebug}>
-      <CityScene />
-      <CarController />
+      <CityScene onSpawn={setSpawn} />
+      <CarController spawn={spawn} />
     </Physics>
   );
 };

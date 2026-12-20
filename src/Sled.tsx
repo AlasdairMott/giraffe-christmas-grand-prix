@@ -28,7 +28,13 @@ type GLTFResult = GLTF & {
 type ActionName = "KeyAction";
 type GLTFActions = Record<ActionName, THREE.AnimationAction>;
 
-export function Sled(props: JSX.IntrinsicElements["group"]) {
+export function Sled({
+  giraffeRef,
+  ...props
+}: JSX.IntrinsicElements["group"] & {
+  // lets CarController lean the giraffe on its own
+  giraffeRef?: React.Ref<THREE.Mesh>;
+}) {
   const group = useRef<THREE.Group>(null);
   const { nodes, materials, animations } = useGLTF("/sled.glb") as GLTFResult;
 
@@ -74,6 +80,7 @@ export function Sled(props: JSX.IntrinsicElements["group"]) {
           position={[0, 0.125, 0]}
         />
         <mesh
+          ref={giraffeRef}
           name="giraffe"
           geometry={nodes.giraffe.geometry}
           material={materials.Giraffe_mat}
