@@ -1,7 +1,7 @@
 import { Plane, useTexture } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import { CuboidCollider, RigidBody } from "@react-three/rapier";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import {
   formatTexture,
@@ -81,7 +81,17 @@ export const CityScene = () => {
           </group>
         </>
       )}
-      <RigidBody type="fixed" colliders="hull" friction={0.5} restitution={0.5}>
+      <RigidBody type="fixed" colliders={false}>
+        {/* A 20m-deep slab with its top at y=0, not a hull of the flat plane.
+            Physics steps by frame time (up to 0.5s at once), so on a slow frame
+            the falling sled moves metres in one step and passes straight
+            through a zero-thickness floor. */}
+        <CuboidCollider
+          args={[500, 10, 500]}
+          position={[0, -10, 0]}
+          friction={0.5}
+          restitution={0.5}
+        />
         <Plane
           position={[0, 0, 0]}
           rotation={[-Math.PI / 2, 0, 0]}
@@ -123,6 +133,7 @@ const Gifts = ({
   bboxScene: THREE.Box3;
 }) => {
   const [giftLocations, setGiftLocations] = useState<Gift[]>([]);
+  const [collected, setCollected] = useState<CollectedGift[]>([]);
   // const bellSoundRef = useRef<THREE.PositionalAudio>(null);
 
   useEffect(() => {
@@ -158,7 +169,7 @@ const Gifts = ({
             {/* <PositionalAudio ref={bellSoundRef} url="/bell.mp3" /> */}
             <CuboidCollider
               sensor
-              onIntersectionEnter={() => {
+              onIntersectionEnter={({ other }) => {
                 // console.log(`entered gift ${gift.index}`);
                 // bellSoundRef.current?.play();
 
@@ -170,6 +181,11 @@ const Gifts = ({
                 setGiftLocations((giftLocations) =>
                   giftLocations.filter((g) => g.index !== gift.index)
                 );
+                setCollected((collected) =>
+                  collected.some((c) => c.gift.index === gift.index)
+                    ? collected
+                    : [...collected, { gift, sled: other.rigidBodyObject }]
+                );
               }}
               args={[0.5, 0.5, 0.5]}
             />
@@ -177,6 +193,186 @@ const Gifts = ({
           </group>
         );
       })}
+      {collected.map(({ gift, sled }) => (
+        <Collection
+          key={gift.index}
+          gift={gift}
+          sled={sled}
+          onDone={() =>
+            setCollected((collected) =>
+              collected.filter((c) => c.gift.index !== gift.index)
+            )
+          }
+        />
+      ))}
+    </>
+  );
+};
+
+type CollectedGift = {
+  gift: Gift;
+  // the object that picked the gift up; the gift flies into it
+  sled?: THREE.Object3D;
+};
+
+// Timeline, in seconds after pickup:
+//   0 → POP_TIME            gift jumps up, swells and spins fast
+//   POP_TIME → FLY_END      gift flies into the sled and shrinks to nothing
+//   0 → CONFETTI_LIFE       confetti bursts from the pickup point and lands on the snow
+const POP_TIME = 0.22;
+const FLY_END = 0.55;
+const POP_HEIGHT = 1.0;
+const POP_SCALE = 1.6;
+const CONFETTI_COUNT = 48;
+const CONFETTI_LIFE = 1.6;
+const CONFETTI_FADE = 0.4; // last part of the life where pieces shrink away
+const GRAVITY = 9.8;
+
+const easeOutBack = (t: number) => {
+  const c = 1.70158;
+  return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2);
+};
+
+const Collection = ({
+  gift,
+  sled,
+  onDone,
+}: {
+  gift: Gift;
+  sled?: THREE.Object3D;
+  onDone: () => void;
+}) => {
+  const giftGroup = useRef<THREE.Group>(null);
+  const confetti = useRef<THREE.InstancedMesh>(null);
+  const elapsed = useRef(0);
+  const done = useRef(false);
+
+  // one-off random launch for each confetti piece, in world space
+  const pieces = useMemo(() => {
+    const ribbon = new THREE.Color("white");
+    const box = new THREE.Color(gift.color);
+    return Array.from({ length: CONFETTI_COUNT }, (_, i) => {
+      const angle = Math.random() * Math.PI * 2;
+      const outward = THREE.MathUtils.randFloat(1.5, 3.5);
+      return {
+        position: gift.location.clone(),
+        velocity: new THREE.Vector3(
+          Math.cos(angle) * outward,
+          THREE.MathUtils.randFloat(3, 6),
+          Math.sin(angle) * outward
+        ),
+        rotation: new THREE.Euler(
+          Math.random() * Math.PI,
+          Math.random() * Math.PI,
+          Math.random() * Math.PI
+        ),
+        spin: new THREE.Vector3(
+          THREE.MathUtils.randFloatSpread(20),
+          THREE.MathUtils.randFloatSpread(20),
+          THREE.MathUtils.randFloatSpread(20)
+        ),
+        landed: false,
+        color: i % 3 === 0 ? ribbon : box,
+      };
+    });
+  }, [gift]);
+
+  useLayoutEffect(() => {
+    const mesh = confetti.current;
+    if (!mesh) return;
+    pieces.forEach((p, i) => mesh.setColorAt(i, p.color));
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }, [pieces]);
+
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+  const sledPosition = useMemo(() => new THREE.Vector3(), []);
+  const top = useMemo(
+    () => gift.location.clone().setY(gift.location.y + POP_HEIGHT),
+    [gift]
+  );
+
+  useFrame((_, delta) => {
+    // clamp so a dropped frame doesn't teleport everything
+    const dt = Math.min(delta, 1 / 30);
+    elapsed.current += dt;
+    const t = elapsed.current;
+
+    // gift: pop, then fly into the sled
+    const g = giftGroup.current;
+    if (g) {
+      if (t < POP_TIME) {
+        const k = t / POP_TIME;
+        g.position.lerpVectors(gift.location, top, 1 - (1 - k) * (1 - k));
+        g.scale.setScalar(1 + (POP_SCALE - 1) * easeOutBack(k));
+      } else if (t < FLY_END) {
+        const k = (t - POP_TIME) / (FLY_END - POP_TIME);
+        if (sled) {
+          sled.getWorldPosition(sledPosition);
+          sledPosition.y += 0.3;
+        } else {
+          sledPosition.copy(top);
+        }
+        // ease-in: lingers at the top, then snaps into the sled
+        g.position.lerpVectors(top, sledPosition, k * k);
+        g.scale.setScalar(POP_SCALE * (1 - k * k));
+      } else {
+        g.visible = false;
+      }
+      g.rotation.y += dt * 20 * Math.max(0, 1 - t / FLY_END);
+    }
+
+    // confetti: ballistic, settles flat on the snow, shrinks out at the end
+    const mesh = confetti.current;
+    if (mesh) {
+      const fade = THREE.MathUtils.clamp(
+        (CONFETTI_LIFE - t) / CONFETTI_FADE,
+        0,
+        1
+      );
+      pieces.forEach((p, i) => {
+        if (!p.landed) {
+          // air drag so pieces flutter down rather than drop like stones
+          p.velocity.multiplyScalar(1 - 1.5 * dt);
+          p.velocity.y -= GRAVITY * dt;
+          p.position.addScaledVector(p.velocity, dt);
+          p.rotation.x += p.spin.x * dt;
+          p.rotation.y += p.spin.y * dt;
+          p.rotation.z += p.spin.z * dt;
+          if (p.position.y < 0.01) {
+            p.position.y = 0.01;
+            p.rotation.set(-Math.PI / 2, 0, p.rotation.z);
+            p.landed = true;
+          }
+        }
+        dummy.position.copy(p.position);
+        dummy.rotation.copy(p.rotation);
+        dummy.scale.setScalar(fade);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+
+    if (t > CONFETTI_LIFE && !done.current) {
+      done.current = true;
+      onDone();
+    }
+  });
+
+  return (
+    <>
+      <group ref={giftGroup} position={gift.location}>
+        <Gift color={gift.color} size={0.4} rotation={gift.rotation} />
+      </group>
+      <instancedMesh
+        ref={confetti}
+        args={[undefined, undefined, CONFETTI_COUNT]}
+        // instances are placed in world space, far from the mesh's own origin
+        frustumCulled={false}
+      >
+        <planeGeometry args={[0.09, 0.05]} />
+        <meshStandardMaterial side={THREE.DoubleSide} />
+      </instancedMesh>
     </>
   );
 };
