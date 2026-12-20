@@ -12,6 +12,7 @@ import {
 } from "./utils";
 import { rpc } from "@gi-nx/iframe-sdk";
 import { CityLayout, layoutCity } from "./layout";
+import { Trees } from "./Trees";
 
 export const SCALE = 15;
 // Giraffe models are z-up; the game is y-up
@@ -133,8 +134,6 @@ export const CityScene = ({
 };
 
 // Sizes in game-world metres; the sled is about 1.7m long.
-const TREE_GEOMETRY = new THREE.ConeGeometry(0.8, 3.2, 5).translate(0, 1.6, 0);
-const TREE_MATERIAL = new THREE.MeshStandardMaterial({ color: "#33aa33" });
 const RAMP_WIDTH = 4;
 const RAMP_LENGTH = 5;
 const RAMP_HEIGHT = 1.5;
@@ -154,22 +153,6 @@ function createWedge(width: number, length: number, height: number) {
     bevelEnabled: false,
   }).translate(-length / 2, 0, -width / 2);
 }
-
-const Trees = ({ trees }: { trees: CityLayout["trees"] }) => (
-  <>
-    {trees.map((tree, i) => (
-      <RigidBody key={i} type="fixed" colliders="hull" position={tree.position}>
-        <mesh
-          geometry={TREE_GEOMETRY}
-          material={TREE_MATERIAL}
-          scale={tree.scale}
-          castShadow
-          receiveShadow
-        />
-      </RigidBody>
-    ))}
-  </>
-);
 
 const Ramps = ({ ramps }: { ramps: CityLayout["ramps"] }) => (
   <>

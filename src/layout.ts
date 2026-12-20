@@ -4,7 +4,7 @@ import type { Surface } from "./utils";
 // Everything here is in game-world units (y-up, after SCALE), and is worked
 // out once when the city loads, by dropping rays straight down onto it.
 
-export type Tree = { position: THREE.Vector3; scale: THREE.Vector3 };
+export type Tree = { position: THREE.Vector3; yaw: number; scale: number };
 export type Ramp = { position: THREE.Vector3; yaw: number };
 
 export type CityLayout = {
@@ -112,11 +112,8 @@ export function layoutCity(
     } else {
       trees.push({
         position,
-        scale: new THREE.Vector3(
-          1 + Math.random() * 0.8,
-          1 + Math.random() * 0.8,
-          1 + Math.random() * 0.8
-        ),
+        yaw: Math.random() * Math.PI * 2,
+        scale: THREE.MathUtils.randFloat(0.8, 1.3),
       });
     }
   }
