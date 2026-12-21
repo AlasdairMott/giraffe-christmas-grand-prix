@@ -21,6 +21,7 @@ export function inSlipstream(
   heading: THREE.Vector3
 ) {
   return around(sled, position, heading).some(({ sled: other, distance, angle }) => {
+    if (other.kit.flight) return false; // overhead in Santa's sleigh
     const ahead = distance * Math.cos(angle);
     const across = Math.abs(distance * Math.sin(angle));
     if (ahead < DRAFT_NEAR || ahead > DRAFT_FAR || across > DRAFT_WIDTH) {

@@ -72,8 +72,9 @@ export function PauseMenu({
               sleds. Drive through a present to get an item: a boost, a
               snowball, a lump of coal to drop behind you, a candy cane that
               chases the sled in front, or a cracker that spins out anyone
-              close by. You hold one at a time, and the other sleds use them
-              too. The red pads on the straights boost you, and so does
+              close by. Far behind, you might get Santa's sleigh, which flies
+              you up the track. You hold one at a time, and the other sleds
+              use them too. The red pads on the straights boost you, and so does
               following close behind another sled until the wind streaks
               fill. Hold Space while steering to drift: the sparks go from
               gold to blue, and letting go then boosts you. Off the road and

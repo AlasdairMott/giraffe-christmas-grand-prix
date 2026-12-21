@@ -205,6 +205,7 @@ export function CarController({
     boosting,
     drift,
     driftReady,
+    flying,
     speed,
     dt,
   }: RacerFrame) => {
@@ -223,9 +224,12 @@ export function CarController({
     last.current = position;
     const { on, phase } = getRace();
     const finished = on && phase === "finished";
-    const smoothing = cut
-      ? 1
-      : 1 - Math.exp(-(finished ? FINISH_FOLLOW : CAMERA_FOLLOW) * dt);
+    const rate = finished
+      ? FINISH_FOLLOW
+      : flying
+        ? CAMERA_FOLLOW * FLYING_FOLLOW
+        : CAMERA_FOLLOW;
+    const smoothing = cut ? 1 : 1 - Math.exp(-rate * dt);
     const c = camera.current;
     if (c) {
       // after the finish, swing slowly round from behind, further out
@@ -302,6 +306,10 @@ const FOV = 50;
 const SPEED_FOV = 6; // per MAX_SPEED
 const BOOST_FOV = 12;
 const FOV_RATE = 4;
+
+// In Santa's sleigh, at 45 m/s, the camera follows this many times more
+// tightly, so it trails ~2m rather than ~6m and the reindeer stay in view
+const FLYING_FOLLOW = 2.5;
 
 // Drifting: the camera swings this far (rad, ~14°) to the outside of the
 // turn, at this rate per second

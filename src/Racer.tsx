@@ -21,6 +21,7 @@ import {
   Sled as SledItems,
 } from "./items";
 import type { Placement } from "./layout";
+import { Team } from "./Reindeer";
 import { listener, SledSound, SOUND_NEAR } from "./sfx";
 import { Sled } from "./Sled";
 import {
@@ -32,6 +33,7 @@ import {
   inSlipstream,
   makeStreaks,
 } from "./slipstream";
+import { fly, SLEIGH_LANDING_BOOST, SLEIGH_SPEED } from "./sleigh";
 import { sparks, spray } from "./spray";
 
 export type RacerFrame = {
@@ -42,6 +44,7 @@ export type RacerFrame = {
   boosting: boolean;
   drift: number; // the way it's drifting (1 left, -1 right), or 0
   driftReady: boolean; // drifting, and letting go now would boost
+  flying: boolean; // in Santa's sleigh
   speed: number; // m/s, on the ground plane
   dt: number;
 };
@@ -95,6 +98,7 @@ export function Racer({
   // where the sled was last frame
   const last = useRef<THREE.Vector3>();
   const flames = useRef<THREE.Group>(null);
+  const team = useRef<THREE.Group>(null); // Santa's sleigh's reindeer
   // where the sled's sound plays from, and the sound
   const speaker = useRef<THREE.Group>(null);
   const sound = useRef<SledSound>();
@@ -142,7 +146,7 @@ export function Racer({
 
   const onPresent = () => {
     if (kit.item) return false;
-    kit.item = randomItem(sled.rank);
+    kit.item = randomItem(sled.race);
     if (player) setPlayerItem(kit.item);
     return true;
   };
@@ -156,6 +160,67 @@ export function Racer({
     const dt = Math.min(delta, 1 / 20);
 
     const position = vec3(body.translation());
+
+    // In Santa's sleigh: flown along the track (sleigh.ts) whatever the
+    // driver says, over the ground and everyone on it, until it lands
+    if (kit.flight) {
+      const flying = fly(kit.flight, dt);
+      if (flying) {
+        input(body, dt); // so presses made in the air are used up, not saved
+        drift.current = undefined;
+        grounded.current = false;
+        kit.draft = 0;
+        body.setTranslation(flying.position, true);
+        body.setRotation(new THREE.Quaternion().setFromAxisAngle(UP, flying.yaw), true);
+        body.setLinvel(flying.velocity, true);
+        body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+        if (team.current) team.current.visible = true;
+        if (flames.current) flames.current.visible = false;
+        lean.current?.rotation.set(0, 0, 0);
+        drawStreaks(streaks, 1, state.clock.elapsedTime);
+        const heading = flying.velocity.clone().normalize();
+        // a trail of gold sparks behind it
+        sparksOwed.current = sparks(
+          flying.position,
+          heading,
+          flying.velocity,
+          sparksOwed.current + dt * SLEIGH_TRAIL_RATE,
+          SPARK_CHARGING
+        );
+        sound.current?.update({
+          speed: SLEIGH_SPEED,
+          throttle: 1,
+          surface: "road",
+          grounded: false,
+          drifting: false,
+        });
+        shadow.current?.position.set(
+          flying.position.x,
+          flying.road + 0.01,
+          flying.position.z
+        );
+        last.current = flying.position.clone();
+        onFrame?.({
+          body,
+          position: flying.position,
+          heading,
+          jumped: false,
+          boosting: true,
+          drift: 0,
+          driftReady: false,
+          flying: true,
+          speed: SLEIGH_SPEED,
+          dt,
+        });
+        return;
+      }
+      // Landed: on the ground, so it's held to it (STICK) rather than
+      // flying on level off a road that falls away
+      kit.flight = undefined;
+      grounded.current = true;
+      kit.boost = Math.max(kit.boost, SLEIGH_LANDING_BOOST);
+      if (team.current) team.current.visible = false;
+    }
 
     // Run into something too tall to step onto that has no collider of its
     // own (a ramp's back or sides): back to where it was last frame, keeping
@@ -363,6 +428,7 @@ export function Racer({
       boosting,
       drift: d?.way ?? 0,
       driftReady,
+      flying: false,
       speed,
       dt,
     });
@@ -409,6 +475,7 @@ export function Racer({
       >
         <group ref={speaker} />
         <primitive object={streaks} />
+        <Team teamRef={team} />
         {/* visual only: the collider below doesn't lean */}
         <group ref={lean}>
           <Sled scale={0.2} giraffeRef={giraffe} color={color} />
@@ -489,6 +556,7 @@ const SPARK_BURST = 20; // as it becomes ready
 const SPARK_READY = new THREE.Color("#4fa8ff"); // the boost flame's blue
 // gold, as white sparks are lost against the snow
 const SPARK_CHARGING = new THREE.Color("#ffc23a");
+const SLEIGH_TRAIL_RATE = 40; // gold sparks a second behind Santa's sleigh
 
 // The ground, jump timing and the collider. Metres unless noted.
 const STEP_UP = 0.5; // ground up to this far above the runners is driven onto

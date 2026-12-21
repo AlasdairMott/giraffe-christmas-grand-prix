@@ -2,42 +2,76 @@ import type { RapierRigidBody } from "@react-three/rapier";
 import { RefObject, useSyncExternalStore } from "react";
 import * as THREE from "three";
 import { groundAt } from "./ground";
-import { levelAt, playCracker, playDrop, playSpin, playThrow } from "./sfx";
+import {
+  levelAt,
+  playCracker,
+  playDrop,
+  playSleighBells,
+  playSpin,
+  playThrow,
+} from "./sfx";
+import { Flight, SLEIGH_TIME, takeOff } from "./sleigh";
 
 // Items: what a present gives a sled, one at a time, and what happens when
 // it's used. Thrown things and dropped coal live here, moved by
 // updateItems() each frame and drawn by ItemsWorld. Hits are found by
 // distance to each sled, not by physics.
 
-export type Item = "boost" | "snowball" | "coal" | "candy-cane" | "cracker";
-const ITEMS: Item[] = ["boost", "snowball", "coal", "candy-cane", "cracker"];
+export type Item =
+  | "boost"
+  | "snowball"
+  | "coal"
+  | "candy-cane"
+  | "cracker"
+  | "sleigh";
+const ITEMS: Item[] = ["boost", "snowball", "coal", "candy-cane", "cracker", "sleigh"];
 export const ITEM_NAMES: Record<Item, string> = {
   boost: "Boost",
   snowball: "Snowball",
   coal: "Lump of coal",
   "candy-cane": "Candy cane",
   cracker: "Christmas cracker",
+  sleigh: "Santa's sleigh",
 };
 
 // The odds of each item, by place. Weights for the leader and for last;
 // between, mixed by how far down the order the sled is. The leader mostly
 // gets things to defend with, the back things to catch up with.
-const ODDS: Record<Item, [leader: number, last: number]> = {
+const ODDS: Record<Exclude<Item, "sleigh">, [leader: number, last: number]> = {
   coal: [4, 1],
   snowball: [3, 2],
   cracker: [1, 2],
   "candy-cane": [1, 3],
   boost: [1, 4],
 };
+// Santa's sleigh comes only to a sled at least FAR_BEHIND the leader,
+// whatever its place: last but close doesn't need it. In last place far
+// behind, it's one pick in four. Its flight gains ~95m on a leader at top
+// speed, so it brings a sled near the front without passing everyone.
+const FAR_BEHIND = 120; // metres
+const SLEIGH_WEIGHT = 4;
+
+/** Where a sled is in a race, as Race works it out each frame. */
+export type RaceSpot = {
+  rank: number; // how far down the order: 0 leading, 1 last
+  behind: number; // metres behind the leader
+  s: number; // along the track (see Loop)
+};
 
 /**
- * A random item for a sled `rank` of the way down the order (0 leading,
- * 1 last; midway out of a race). Roulette-wheel selection: each item's
- * chance is its share of the total weight.
+ * A random item for a sled where `race` says it is (midway, and never the
+ * sleigh, out of a race). Roulette-wheel selection: each item's chance is
+ * its share of the total weight.
  */
-export function randomItem(rank = 0.5) {
+export function randomItem(race?: RaceSpot) {
+  const rank = race?.rank ?? 0.5;
+  const far = (race?.behind ?? 0) >= FAR_BEHIND;
   const weights = ITEMS.map((item) =>
-    THREE.MathUtils.lerp(ODDS[item][0], ODDS[item][1], rank)
+    item === "sleigh"
+      ? far
+        ? SLEIGH_WEIGHT
+        : 0
+      : THREE.MathUtils.lerp(ODDS[item][0], ODDS[item][1], rank)
   );
   let pick = Math.random() * weights.reduce((sum, w) => sum + w, 0);
   for (let i = 0; i < ITEMS.length; i++) {
@@ -53,9 +87,16 @@ export const CRACKER_RADIUS = 5; // metres
 
 /**
  * One sled's items: what it holds, how long its boost and spin have left,
- * and how long it's been in another's slipstream (see slipstream.ts).
+ * how long it's been in another's slipstream (see slipstream.ts), and its
+ * flight in Santa's sleigh, if it's flying.
  */
-export type Kit = { item?: Item; boost: number; spin: number; draft: number };
+export type Kit = {
+  item?: Item;
+  boost: number;
+  spin: number;
+  draft: number;
+  flight?: Flight;
+};
 export const newKit = (): Kit => ({ boost: 0, spin: 0, draft: 0 });
 /** Empties a kit in place: sleds keep the same kit object throughout. */
 export function emptyKit(kit: Kit) {
@@ -63,6 +104,7 @@ export function emptyKit(kit: Kit) {
   kit.boost = 0;
   kit.spin = 0;
   kit.draft = 0;
+  kit.flight = undefined;
 }
 
 /** A sled as the items see it. Racer adds each to `sleds` while it exists. */
@@ -70,7 +112,7 @@ export type Sled = {
   body: RefObject<RapierRigidBody>;
   kit: Kit;
   player: boolean;
-  rank?: number; // how far down a race's order: 0 leading, 1 last
+  race?: RaceSpot; // set by Race while racing
 };
 export const sleds = new Set<Sled>();
 
@@ -79,9 +121,9 @@ const position = (sled: Sled) => {
   return p ? new THREE.Vector3(p.x, p.y, p.z) : undefined;
 };
 
-/** Spins a sled out, unless it's spinning already. */
+/** Spins a sled out, unless it's spinning already, or flying. */
 export function spinOut(sled: Sled) {
-  if (sled.kit.spin > 0) return;
+  if (sled.kit.spin > 0 || sled.kit.flight) return;
   sled.kit.spin = SPIN_TIME;
   sled.kit.boost = 0;
   sled.kit.draft = 0;
@@ -181,6 +223,16 @@ export function fireItem(
     coal.push({ position: behind, owner: sled, age: 0 });
     if (coal.length > MAX_COAL) coal.shift();
     playDrop(level);
+  } else if (item === "sleigh") {
+    // out of a race there's no track to fly along: a boost instead
+    const flight = sled.race && takeOff(sled.race.s, at);
+    if (flight) {
+      sled.kit.flight = flight;
+      sled.kit.boost = 0;
+      playSleighBells(level, SLEIGH_TIME);
+    } else {
+      sled.kit.boost = ITEM_BOOST;
+    }
   } else if (item === "cracker") {
     for (const other of around(sled, at, heading)) {
       if (other.distance < CRACKER_RADIUS) spinOut(other.sled);

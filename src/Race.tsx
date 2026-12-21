@@ -37,8 +37,10 @@ import {
   emptyKit,
   Kit,
   newKit,
+  RaceSpot,
   sleds,
 } from "./items";
+import { setSleighTrack } from "./sleigh";
 import { dots, setMinimap } from "./minimap";
 import { playCountdown, playFinish, playLap } from "./sfx";
 
@@ -104,7 +106,7 @@ type Opponent = {
   kit: Kit;
   player: false;
   held: number; // seconds it's held its item
-  rank?: number; // see Sled
+  race?: RaceSpot; // see Sled
 };
 
 type Clock = {
@@ -216,13 +218,15 @@ export function Race({
   const pads = useMemo(() => findPads(loop, width), [loop, width]);
   useEffect(() => {
     setPads(pads);
+    setSleighTrack(loop);
     return () => {
       setPads([]);
+      setSleighTrack(undefined);
       clearItems();
       // out of a race, items come at middling odds
-      sleds.forEach((sled) => (sled.rank = undefined));
+      sleds.forEach((sled) => (sled.race = undefined));
     };
-  }, [pads]);
+  }, [pads, loop]);
 
   // the map: the loop, and a dot for each sled, the player's drawn last (on top)
   useEffect(() => {
@@ -312,14 +316,19 @@ export function Race({
       me.z = position.z;
     }
 
-    // how far down the order each sled is, for its item odds: 0 leading,
-    // 1 last; finishers by how far they've gone, like everyone else
+    // where each sled is in the race, for its items (see RaceSpot);
+    // finishers by how far they've gone, like everyone else
     const totals = [player.total, ...opponents.map((o) => o.progress?.total ?? 0)];
-    const rank = (total: number) =>
-      totals.filter((t) => t > total).length / (totals.length - 1);
-    opponents.forEach((o) => (o.rank = rank(o.progress?.total ?? 0)));
+    const leader = Math.max(...totals);
+    const spot = (progress?: Progress): RaceSpot | undefined =>
+      progress && {
+        rank: totals.filter((t) => t > progress.total).length / (totals.length - 1),
+        behind: leader - progress.total,
+        s: progress.s,
+      };
+    opponents.forEach((o) => (o.race = spot(o.progress)));
     for (const sled of sleds) {
-      if (sled.body === playerBody) sled.rank = rank(player.total);
+      if (sled.body === playerBody) sled.race = spot(player);
     }
 
     // place: finishers in the order they finished, then everyone else by
@@ -439,6 +448,8 @@ export function Race({
         return near(15, (a) => a > 2.6) || giveUp; // within ~30° of behind
       case "cracker":
         return near(CRACKER_RADIUS - 1, () => true) || giveUp;
+      case "sleigh":
+        return true;
     }
   };
 

@@ -150,6 +150,25 @@ export function playDriftReady() {
   tone(ctx, t + 0.07, "sine", 1760, 1760, 0.15, 0.003, 0.14);
 }
 
+/**
+ * Sleigh bells for `seconds`: a shake every ~0.12s, each a few short high
+ * sine notes at unrelated pitches (bells' overtones aren't harmonic) over a
+ * tick of high noise.
+ */
+export function playSleighBells(level: number, seconds: number) {
+  if (level < 0.03) return;
+  const ctx = context();
+  const t0 = ctx.currentTime;
+  for (let t = 0; t < seconds; t += 0.12 + Math.random() * 0.03) {
+    const fade = Math.min(1, (seconds - t) / 0.5); // dying away at the end
+    for (let k = 0; k < 3; k++) {
+      const f = 2600 + Math.random() * 2800;
+      tone(ctx, t0 + t + k * 0.012, "sine", f, f, 0.06 * level * fade, 0.002, 0.09);
+    }
+    burst(ctx, t0 + t, "highpass", 6000, 0.05 * level * fade, 0.001, 0.04);
+  }
+}
+
 /** Using an item with none: a dull click, falling. */
 export function playEmpty() {
   const ctx = context();
