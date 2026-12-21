@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { SCALE } from "./CityScene";
+import { ROAD_TILE } from "./roadTexture";
 
 export const getBuildingTextureUrls = () => {
   const name = "./highrise/highrise";
@@ -32,7 +33,8 @@ export const formatTexture = (texture: THREE.Texture, size: number) => {
 
 type Textures = {
   highrise: THREE.Texture[];
-  road: THREE.Texture;
+  road: THREE.Texture; // dark noise, on low buildings
+  asphalt: THREE.Texture; // the road surface, see roadTexture.ts
   snow: THREE.Texture; // one tile per unit of UV, repeat wrapping
 };
 
@@ -139,9 +141,11 @@ export function processImportedGeometry(
         }
       } else {
         surface = "road";
+        setPlanUvs(mesh.geometry, SCALE / ROAD_TILE);
         mesh.material = new THREE.MeshStandardMaterial({
-          color: height < 0.2 ? "#555555" : "#aaaaaa",
-          map: textures.road,
+          // raised roads (kerbed, footpaths) a little lighter
+          color: height < 0.2 ? "#c8c8c8" : "#ffffff",
+          map: textures.asphalt,
         });
       }
       mesh.userData.surface = surface;

@@ -70,7 +70,8 @@ export function PauseMenu({
             <p>
               Race {LAPS} laps of the road you drew, against {OPPONENTS} other
               sleds. Presents fill your boost meter, and come back after a
-              while.
+              while. The other sleds collect them too. Off the road and in
+              the sea you go slower.
             </p>
           ) : (
             <p>

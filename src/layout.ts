@@ -25,6 +25,7 @@ export type RaceCourse = {
 
 export type CityLayout = {
   floorY: number; // height of the snow floor under everything
+  waterY?: number; // height of the sea, where the terrain reaches it
   // the city's highest surface at (x, z), no higher than `below`: what the
   // sleds stand on (with the ramps and the floor, in ground.ts)
   surface: (x: number, z: number, below?: number) => Top | undefined;
@@ -83,7 +84,12 @@ const WIDTH_STEP = 0.25; // metres
 const MAX_HALF_WIDTH = 15; // metres; stop looking past this
 const DEFAULT_ROAD_WIDTH = 6; // when the track isn't over road meshes
 
-type Hit = { y: number; surface: Surface | "floor" };
+type Hit = { y: number; surface: Surface | "floor" | "water" };
+
+// Terrain is drawn at its height above sea level, so the sea is at y = 0.
+// It's drawn this high, to cover the terrain's flat noise at sea level,
+// which floods any land lower than this as well.
+const SEA_LEVEL = 1; // metres
 
 /**
  * roads: the drawn roads, in game units.
@@ -110,6 +116,8 @@ export function layoutCity(
   const terrainY = lowest("terrain");
   const roadY = lowest("road");
   const floorY = isFinite(terrainY) ? terrainY : isFinite(roadY) ? roadY : 0;
+  // the sea, if the terrain reaches down to it
+  const waterY = terrainY < SEA_LEVEL / metres ? SEA_LEVEL / metres : undefined;
 
   const top = Math.max(box.max.y, floorY) + 10;
 
@@ -117,9 +125,15 @@ export function layoutCity(
   const highest = topSurface(meshes, box);
   const probe = (x: number, z: number): Hit => {
     const hit = highest(x, z);
-    return hit && hit.y >= floorY ? hit : { y: floorY, surface: "floor" };
+    const ground: Hit =
+      hit && hit.y >= floorY ? hit : { y: floorY, surface: "floor" };
+    return waterY !== undefined && ground.y < waterY
+      ? { y: waterY, surface: "water" }
+      : ground;
   };
-  const isOpen = (hit: Hit) => hit.surface !== "building";
+  // where a sled can start and presents can go
+  const isOpen = (hit: Hit) =>
+    hit.surface !== "building" && hit.surface !== "water";
 
   // The race is on the longest loop; with no loop, the presents follow the
   // longest road.
@@ -232,6 +246,7 @@ export function layoutCity(
 
   return {
     floorY,
+    waterY,
     surface: highest,
     spawn,
     trees,

@@ -1,8 +1,8 @@
 import * as THREE from "three";
 
 // Sound effects, played with the Web Audio API on the same context as the
-// music (three.js keeps one). Jump and boost are made here from an
-// oscillator and noise; the present is the bell recording.
+// music (three.js keeps one). All but the present are made here from
+// oscillators and noise; the present is the bell recording.
 //
 // The context starts suspended until the page has had a click or key press;
 // the Start button is one. Sounds asked for before then are silent.
@@ -52,6 +52,97 @@ function envelope(
   gain.gain.exponentialRampToValueAtTime(peak, t + attack);
   gain.gain.exponentialRampToValueAtTime(0.0001, t + attack + decay);
   return gain;
+}
+
+// One oscillator, its pitch sliding from `from` to `to` Hz, through an
+// envelope.
+function tone(
+  ctx: AudioContext,
+  t: number,
+  type: OscillatorType,
+  from: number,
+  to: number,
+  peak: number,
+  attack: number,
+  decay: number
+) {
+  const osc = ctx.createOscillator();
+  osc.type = type;
+  osc.frequency.setValueAtTime(from, t);
+  osc.frequency.exponentialRampToValueAtTime(to, t + attack + decay);
+  osc.connect(envelope(ctx, t, peak, attack, decay)).connect(output!);
+  osc.start(t);
+  osc.stop(t + attack + decay + 0.05);
+}
+
+// A burst of noise through one filter, through an envelope.
+function burst(
+  ctx: AudioContext,
+  t: number,
+  filter: BiquadFilterType,
+  frequency: number,
+  peak: number,
+  attack: number,
+  decay: number
+) {
+  const source = ctx.createBufferSource();
+  source.buffer = noiseBuffer(ctx);
+  const shape = ctx.createBiquadFilter();
+  shape.type = filter;
+  shape.frequency.value = frequency;
+  source.connect(shape).connect(envelope(ctx, t, peak, attack, decay)).connect(output!);
+  source.start(t, Math.random());
+  source.stop(t + attack + decay + 0.05);
+}
+
+// A struck bell: the note and its strongest overtone, 2.76 times as high
+// (a bar's first partial), dying away.
+function chime(ctx: AudioContext, t: number, frequency: number, peak: number) {
+  tone(ctx, t, "sine", frequency, frequency, peak, 0.004, 0.7);
+  tone(ctx, t, "sine", frequency * 2.76, frequency * 2.76, peak * 0.3, 0.004, 0.25);
+}
+
+/** Crossing the line: two notes up, three for the last lap. */
+export function playLap(lastLap: boolean) {
+  const ctx = context();
+  const t = ctx.currentTime;
+  const notes = lastLap ? [880, 1109, 1319] : [659, 880]; // A C# E; E A
+  notes.forEach((f, i) => chime(ctx, t + i * 0.12, f, 0.35));
+}
+
+/** The finish: a rising arpeggio, the top note held. */
+export function playFinish() {
+  const ctx = context();
+  const t = ctx.currentTime;
+  [523, 659, 784, 1047].forEach((f, i) => {
+    const last = i === 3;
+    tone(ctx, t + i * 0.13, "triangle", f, f, 0.35, 0.01, last ? 1.2 : 0.25);
+    chime(ctx, t + i * 0.13, f, 0.15);
+  });
+}
+
+/**
+ * Hitting something, `strength` 0 to 1. A wall or tree is a low thump and
+ * a thud of snow; another sled is a higher, hollow knock.
+ */
+export function playHit(strength: number, kind: "wall" | "sled") {
+  const ctx = context();
+  const t = ctx.currentTime;
+  const peak = 0.15 + 0.6 * strength;
+  if (kind === "wall") {
+    tone(ctx, t, "sine", 130, 45, peak, 0.004, 0.18);
+    burst(ctx, t, "lowpass", 700, peak * 0.7, 0.002, 0.12);
+  } else {
+    tone(ctx, t, "sine", 320, 190, peak * 0.8, 0.002, 0.12);
+    burst(ctx, t, "bandpass", 1800, peak * 0.5, 0.001, 0.05);
+  }
+}
+
+/** Shift with an empty meter: a dull click, falling. */
+export function playBoostEmpty() {
+  const ctx = context();
+  const t = ctx.currentTime;
+  tone(ctx, t, "square", 180, 90, 0.12, 0.003, 0.09);
 }
 
 /** A hop: a quick rising tone over a puff of snow (low-passed noise). */
@@ -155,6 +246,10 @@ export function setBoostSound(on: boolean, speed = 0) {
     noiseSource.start(t, Math.random());
     rumble.start(t);
     boost = { sources: [noiseSource, rumble], wind, gain };
+
+    // ignition: a thump and a hiss as it catches
+    tone(ctx, t, "sine", 110, 40, 0.6, 0.005, 0.3);
+    burst(ctx, t, "highpass", 3000, 0.25, 0.01, 0.35);
   }
 
   if (boost && on) {

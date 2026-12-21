@@ -1,5 +1,6 @@
 import { quat, RapierRigidBody, vec3 } from "@react-three/rapier";
 import * as THREE from "three";
+import type { GroundSurface } from "./ground";
 import type { Placement } from "./layout";
 
 // The arcade driving model every sled uses, player or not.
@@ -21,10 +22,23 @@ const UPRIGHT_STIFFNESS = 25; // spring turning pitch and roll to the slope (lev
 const UPRIGHT_DAMPING = 6;
 const JUMP_SPEED = 4; // m/s off the ground: ~0.8m high, ~0.8s in the air
 
+// The share of top speed each kind of ground allows, and how much faster
+// coasting slows the sled there. Off the road it's deep snow.
+export const GROUND_SPEED: Record<GroundSurface, number> = {
+  road: 1,
+  ramp: 1,
+  building: 1, // roofs, and roads tall enough to be taken for buildings
+  terrain: 0.55,
+  floor: 0.55,
+  water: 0.35,
+};
+
 const UP = new THREE.Vector3(0, 1, 0);
 
 export type DriveInput = {
-  throttle: number; // -1 reverse/brake .. 1 forward
+  // -1 reverse/brake .. 1 forward; over 1 for an opponent faster than the
+  // player's top speed, without boosting
+  throttle: number;
   steer: number; // -1 right .. 1 left
   boost: boolean;
   jump: boolean; // only acted on when on the ground
@@ -52,7 +66,8 @@ export function driveSled(
   body: RapierRigidBody,
   input: DriveInput,
   ground: THREE.Vector3 | null, // the ground's normal, or null in the air
-  dt: number
+  dt: number,
+  grip = 1 // the ground's share of top speed, from GROUND_SPEED
 ) {
   const q = quat(body.rotation());
   const heading = new THREE.Vector3(0, 0, 1).applyQuaternion(q).setY(0);
@@ -77,15 +92,16 @@ export function driveSled(
 
     if (input.throttle !== 0) {
       const target =
-        input.throttle > 0
+        grip *
+        (input.throttle > 0
           ? (input.boost ? BOOST_SPEED : MAX_SPEED) * input.throttle
-          : REVERSE_SPEED * input.throttle;
+          : REVERSE_SPEED * input.throttle);
       const braking =
         Math.sign(target) !== Math.sign(along) && Math.abs(along) > 0.1;
       const rate = braking ? BRAKE : input.boost ? BOOST_ACCEL : ACCEL;
       along = moveTowards(along, target, rate * dt);
     } else {
-      along *= Math.exp(-COAST_DRAG * dt);
+      along *= Math.exp((-COAST_DRAG / grip) * dt);
     }
     sideways *= Math.exp(-GRIP * dt);
 

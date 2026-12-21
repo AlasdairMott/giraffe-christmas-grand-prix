@@ -69,6 +69,8 @@ export type RaceView = {
   place: number; // 1 is leading
   racers: number;
   time: number; // the player's finishing time, seconds
+  // driving the wrong way round, or far off the road for a while
+  warning: "" | "wrong-way" | "off-track";
 };
 
 export const NO_RACE: RaceView = {
@@ -80,6 +82,7 @@ export const NO_RACE: RaceView = {
   place: 1,
   racers: 1,
   time: 0,
+  warning: "",
 };
 
 let view = NO_RACE;

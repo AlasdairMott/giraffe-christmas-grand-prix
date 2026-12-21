@@ -6,7 +6,7 @@ import { CityScene } from "./CityScene";
 import { CarController } from "./CarController";
 import type { CityLayout } from "./layout";
 import { onCourse, Progress } from "./raceState";
-import { Race } from "./Race";
+import { Autopilot, Race } from "./Race";
 
 export const PhysicsScene = ({
   started,
@@ -26,6 +26,8 @@ export const PhysicsScene = ({
   const [city, setCity] = useState<{ layout: CityLayout; id: number }>();
   const playerBody = useRef<RapierRigidBody>(null);
   const playerProgress = useRef<Progress>();
+  // set by the race: drives the player's sled after the finish
+  const autopilot = useRef<Autopilot>();
   const course = city?.layout.course;
 
   useEffect(
@@ -62,6 +64,7 @@ export const PhysicsScene = ({
         paused={paused}
         resets={resets}
         rescue={rescue}
+        autopilot={autopilot}
       />
       {course && (
         <Race
@@ -72,6 +75,7 @@ export const PhysicsScene = ({
           started={started}
           paused={paused}
           round={resets}
+          autopilot={autopilot}
         />
       )}
     </Physics>

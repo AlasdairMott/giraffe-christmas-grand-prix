@@ -30,6 +30,12 @@ import {
   placeAt,
 } from "./driving";
 import { Racer } from "./Racer";
+import { BOOST_MAX, PRESENT_BOOST } from "./boost";
+import { dots, setMinimap } from "./minimap";
+import { playFinish, playLap } from "./sfx";
+
+/** Drives the player's sled for it: on rails after the finish. */
+export type Autopilot = (body: RapierRigidBody, dt: number) => DriveInput;
 
 // Opponents' paint, one each; the player's sled keeps the model's red.
 const COLORS = [
@@ -52,10 +58,18 @@ const CORNER_SPEED = 12; // m/s
 // ...looking for bends this many seconds ahead at the current speed
 const BRAKE_TIME = 1;
 // Top speeds as a share of the player's top speed without boost, from the
-// front of the grid to the back. The player's boost comes from presents, so
-// collecting them is how to beat the front of the field.
-const FASTEST = 1.15;
+// front of the grid to the back. Everyone's boost comes from presents.
+const FASTEST = 1.1;
 const SLOWEST = 0.9;
+// Opponents boost on roads this straight, while their meter lasts
+const BOOST_BEND = 0.25; // rad, ~15°, of turn in the road ahead
+// The player's sled after the finish, driving itself round
+const CRUISE = 0.75; // share of top speed
+// Warnings: moving backwards along the road this fast, or this far past its
+// edge, for this long
+const WRONG_WAY_SPEED = 3; // m/s
+const OFF_TRACK = 6; // metres
+const WARNING_DELAY = 1; // s
 const WEAVE_RATE = 0.4; // rad/s: how slowly each drifts across its lane
 // Put back on the road after RESCUE_TIME stuck or far off it.
 const STUCK_SPEED = 2; // m/s
@@ -73,6 +87,7 @@ type Opponent = {
   progress?: Progress;
   finishedAt?: number; // race time, seconds
   trouble: number; // seconds stuck or lost so far
+  charge: number; // seconds of boost in its meter
 };
 
 type Clock = {
@@ -80,7 +95,19 @@ type Clock = {
   countdown: number; // seconds left
   time: number; // seconds since the start
   playerFinishedAt?: number;
+  laps: number; // the most laps the player has finished, for the lap sound
+  wrongWay: number; // seconds the player has been going the wrong way
+  offTrack: number; // ...and far off the road
 };
+
+const startClock = (): Clock => ({
+  phase: "waiting",
+  countdown: COUNTDOWN,
+  time: 0,
+  laps: 0,
+  wrongWay: 0,
+  offTrack: 0,
+});
 
 /**
  * Laps of a drawn loop against OPPONENTS computer-driven sleds. Holds
@@ -94,6 +121,7 @@ export function Race({
   started,
   paused,
   round,
+  autopilot,
 }: {
   course: RaceCourse;
   playerBody: RefObject<RapierRigidBody>;
@@ -102,6 +130,7 @@ export function Race({
   started: boolean; // the countdown waits for the splash to go
   paused: boolean;
   round: number; // each change restarts the race
+  autopilot: MutableRefObject<Autopilot | undefined>; // set here
 }) {
   const { loop, grid, width } = course;
   // how far right or left of the centreline a sled stays fully on the road
@@ -120,14 +149,25 @@ export function Race({
         weave: edge / 3,
         seed: Math.random() * Math.PI * 2,
         trouble: 0,
+        charge: 0,
       })),
     [edge]
   );
-  const clock = useRef<Clock>({
-    phase: "waiting",
-    countdown: COUNTDOWN,
-    time: 0,
-  });
+  const clock = useRef<Clock>(startClock());
+  // the player's sled, as drive() sees it once it's driving itself
+  const pilot = useMemo<Opponent>(
+    () => ({
+      body: playerBody,
+      color: "",
+      skill: CRUISE,
+      lane: 0,
+      weave: 0,
+      seed: 0,
+      trouble: 0,
+      charge: 0,
+    }),
+    [playerBody]
+  );
   // 1 when the player crosses the line, fading to 0; lights up the gate
   const flash = useRef(0);
   const gate = useMemo(() => loop.placement(0), [loop]);
@@ -135,17 +175,30 @@ export function Race({
   // (Re)start: everyone back to the grid. The player is sent there by the
   // same `round` change, through CarController's resets.
   useEffect(() => {
-    clock.current = { phase: "waiting", countdown: COUNTDOWN, time: 0 };
+    clock.current = startClock();
     playerProgress.current = undefined;
     opponents.forEach((o, i) => {
       o.progress = undefined;
       o.finishedAt = undefined;
       o.trouble = 0;
+      o.charge = 0;
       if (o.body.current) placeAt(o.body.current, grid[i]);
     });
   }, [round, opponents, grid, playerProgress]);
 
   useEffect(() => () => setRace(NO_RACE), []);
+
+  // the map: the loop, and a dot for each sled, the player's drawn last (on top)
+  useEffect(() => {
+    setMinimap(
+      loop.points.map(({ x, z }) => ({ x, z })),
+      [
+        ...opponents.map((o) => ({ x: 0, z: 0, color: o.color, player: false })),
+        { x: 0, z: 0, color: PLAYER_COLOR, player: true },
+      ]
+    );
+    return () => setMinimap([], []);
+  }, [loop, opponents]);
 
   useFrame((_, delta) => {
     const body = playerBody.current;
@@ -174,23 +227,46 @@ export function Race({
     const player = playerProgress.current;
     const lap = Math.floor(player.total / loop.length);
     advance(player, loop, position, far);
-    if (Math.floor(player.total / loop.length) > lap) {
-      flash.current = 1;
-    }
+    const laps = Math.floor(player.total / loop.length);
+    if (laps > lap) flash.current = 1;
     if (racing && c.playerFinishedAt === undefined && player.total >= distance) {
       c.playerFinishedAt = c.time;
       c.phase = "finished";
+      playFinish();
+    } else if (c.phase === "racing" && laps > c.laps) {
+      // a lap done, the first time it's done (not again after reversing
+      // back over the line)
+      c.laps = laps;
+      playLap(laps === LAPS - 1);
     }
 
-    for (const o of opponents) {
+    // going the wrong way round, or far off the road, for a while
+    const velocity = vec3(body.linvel());
+    const backwards = -velocity.dot(loop.at(player.s).direction);
+    c.wrongWay = c.phase === "racing" && backwards > WRONG_WAY_SPEED ? c.wrongWay + dt : 0;
+    c.offTrack =
+      c.phase === "racing" && player.distance > width / 2 + OFF_TRACK
+        ? c.offTrack + dt
+        : 0;
+
+    opponents.forEach((o, i) => {
       const b = o.body.current;
-      if (!b) continue;
+      if (!b) return;
       const p = vec3(b.translation());
+      if (dots[i]) {
+        dots[i].x = p.x;
+        dots[i].z = p.z;
+      }
       if (o.progress) advance(o.progress, loop, p, far);
       else o.progress = startProgress(loop, p);
       if (racing && o.finishedAt === undefined && o.progress.total >= distance) {
         o.finishedAt = c.time;
       }
+    });
+    const me = dots[opponents.length];
+    if (me) {
+      me.x = position.x;
+      me.z = position.z;
     }
 
     // place: finishers in the order they finished, then everyone else by
@@ -214,6 +290,12 @@ export function Race({
       place: 1 + opponents.filter(ahead).length,
       racers: OPPONENTS + 1,
       time: mine ?? 0,
+      warning:
+        c.offTrack > WARNING_DELAY
+          ? "off-track"
+          : c.wrongWay > WARNING_DELAY
+            ? "wrong-way"
+            : "",
     });
   });
 
@@ -260,12 +342,16 @@ export function Race({
     for (let d = 4; d <= lookAhead + speed * BRAKE_TIME; d += 4) {
       bend = Math.max(bend, here.angleTo(loop.at(s + d).direction));
     }
-    const wanted = THREE.MathUtils.lerp(
-      MAX_SPEED * o.skill,
-      CORNER_SPEED,
-      Math.min(bend / (Math.PI / 2), 1)
-    );
-    const boost = wanted > MAX_SPEED;
+    // boost on a straight, while the meter lasts
+    const boost = bend < BOOST_BEND && o.charge > 0;
+    if (boost) o.charge = Math.max(0, o.charge - dt);
+    const wanted = boost
+      ? BOOST_SPEED
+      : THREE.MathUtils.lerp(
+          MAX_SPEED * o.skill,
+          CORNER_SPEED,
+          Math.min(bend / (Math.PI / 2), 1)
+        );
     return {
       throttle: wanted / (boost ? BOOST_SPEED : MAX_SPEED),
       steer,
@@ -273,6 +359,15 @@ export function Race({
       jump: false,
     };
   };
+
+  // after the finish, the player's sled cruises round on its own
+  useEffect(() => {
+    autopilot.current = (body, dt) => {
+      pilot.progress = playerProgress.current;
+      return drive(pilot, body, dt);
+    };
+    return () => (autopilot.current = undefined);
+  });
 
   return (
     <>
@@ -284,12 +379,16 @@ export function Race({
           paused={paused}
           color={o.color}
           input={(body, dt) => drive(o, body, dt)}
+          onPresent={() => (o.charge = Math.min(BOOST_MAX, o.charge + PRESENT_BOOST))}
         />
       ))}
       <FinishGate placement={gate} width={width} flash={flash} />
     </>
   );
 }
+
+// the player's dot on the map: the sled model's own red
+const PLAYER_COLOR = "#e0303a";
 
 const wrapAngle = (a: number) =>
   a - 2 * Math.PI * Math.floor((a + Math.PI) / (2 * Math.PI));

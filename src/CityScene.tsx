@@ -24,6 +24,8 @@ import { setGround } from "./ground";
 import { nextPaint, requestModel, setStep, Step } from "./loading";
 import { addBoost, PRESENT_BOOST } from "./boost";
 import { CityLayout, layoutCity, Placement, roundCorners } from "./layout";
+import type { RacerData } from "./Racer";
+import { makeRoadTexture } from "./roadTexture";
 import { playPresent } from "./sfx";
 import { Trees } from "./Trees";
 
@@ -31,6 +33,7 @@ export const SCALE = 15;
 // Giraffe models are z-up; the game is y-up
 const CITY_ROTATION = new THREE.Euler(-Math.PI / 2, 0, 0);
 const FLOOR_SIZE = 1000;
+const WATER_COLOR = "#2f6c8c"; // grey-blue, a winter sea
 
 export const CityScene = ({
   onLayout,
@@ -56,6 +59,7 @@ export const CityScene = ({
       formatTexture(t, 1.0)
     ),
     road: formatTexture(useTexture(["./road.jpg"])[0], 1),
+    asphalt: useMemo(makeRoadTexture, []),
     snow: formatTexture(useTexture(["./ground/snow.png"])[0], 1),
   };
   textures.snow.colorSpace = THREE.SRGBColorSpace;
@@ -143,7 +147,12 @@ export const CityScene = ({
         const colliders = meshes
           .filter((mesh) => mesh.userData.surface === "building")
           .map(worldTrimesh);
-        setGround(layout.surface, layout.ramps.map(rampMesh), layout.floorY);
+        setGround(
+          layout.surface,
+          layout.ramps.map(rampMesh),
+          layout.floorY,
+          layout.waterY
+        );
         setCity({ meshes, layout, colliders });
         onLayout(layout);
       } catch (e) {
@@ -174,6 +183,7 @@ export const CityScene = ({
   }, [city]);
 
   const floorY = city?.layout.floorY ?? 0;
+  const waterY = city?.layout.waterY;
 
   return (
     <>
@@ -214,6 +224,16 @@ export const CityScene = ({
           map={floorSnow}
         />
       </Plane>
+      {/* the sea: a flat plane the coast's terrain rises out of */}
+      {waterY !== undefined && (
+        <Plane
+          position={[0, waterY, 0]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          args={[FLOOR_SIZE, FLOOR_SIZE]}
+        >
+          <meshStandardMaterial color={WATER_COLOR} roughness={0.2} />
+        </Plane>
+      )}
     </>
   );
 };
@@ -374,6 +394,8 @@ const Gifts = ({
   const [giftLocations, setGiftLocations] = useState<Gift[]>([]);
   const [collected, setCollected] = useState<CollectedGift[]>([]);
   const timers = useRef(new Set<number>());
+  // presents collected and not yet back
+  const taken = useRef(new Set<number>());
   useEffect(() => {
     const pending = timers.current;
     return () => pending.forEach((id) => clearTimeout(id));
@@ -399,14 +421,22 @@ const Gifts = ({
             <CuboidCollider
               sensor
               onIntersectionEnter={({ other }) => {
-                // opponents drive through presents; only the player collects
+                // any sled collects: the player's goes in the HUD's meter,
+                // an opponent's in its own
                 const owner = other.rigidBody?.userData as
-                  | { player?: boolean }
+                  | RacerData
                   | undefined;
-                if (!owner?.player) return;
+                if (owner?.player === undefined) return;
+                // two sleds can reach it in the same step
+                if (taken.current.has(gift.index)) return;
+                taken.current.add(gift.index);
 
-                playPresent();
-                addBoost(PRESENT_BOOST);
+                if (owner.player) {
+                  playPresent();
+                  addBoost(PRESENT_BOOST);
+                } else {
+                  owner.onPresent?.();
+                }
                 setGiftLocations((giftLocations) =>
                   giftLocations.filter((g) => g.index !== gift.index)
                 );
@@ -414,6 +444,7 @@ const Gifts = ({
                   // counts paused time too
                   const id = window.setTimeout(() => {
                     timers.current.delete(id);
+                    taken.current.delete(gift.index);
                     setGiftLocations((giftLocations) =>
                       giftLocations.some((g) => g.index === gift.index)
                         ? giftLocations

@@ -4,26 +4,31 @@ import {
   useKeyboardControls,
 } from "@react-three/drei";
 import { RapierRigidBody } from "@react-three/rapier";
-import { RefObject, useEffect, useRef, useState } from "react";
+import { MutableRefObject, RefObject, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { resetBoost, spendBoost } from "./boost";
 import { Controls } from "./enums";
 import type { Placement } from "./layout";
 import { getRace } from "./raceState";
-import { DriveInput, IDLE, placeAt } from "./driving";
+import { DriveInput, IDLE, MAX_SPEED, placeAt } from "./driving";
+import type { Autopilot } from "./Race";
 import { Racer, RacerFrame } from "./Racer";
-import { playJump, setBoostSound } from "./sfx";
+import { playBoostEmpty, playHit, playJump, setBoostSound } from "./sfx";
 
 const DEFAULT_SPAWN: Placement = { position: new THREE.Vector3(0, 3, 0), yaw: 0 };
 
-/** The player's sled: keyboard in, follow camera out. */
+/**
+ * The player's sled: keyboard in, follow camera out. After the finish the
+ * race's autopilot drives instead and the camera circles the sled.
+ */
 export function CarController({
   bodyRef,
   spawn,
   paused = false,
   resets = 0,
   rescue,
+  autopilot,
 }: {
   bodyRef: RefObject<RapierRigidBody>;
   spawn?: Placement;
@@ -31,6 +36,7 @@ export function CarController({
   resets?: number; // each change sends the sled back to the start
   // in a race, R puts the sled back on the road where it left it, not at the start
   rescue?: () => Placement | undefined;
+  autopilot?: MutableRefObject<Autopilot | undefined>;
 }) {
   const [sub, get] = useKeyboardControls<Controls>();
   const camera = useRef<THREE.PerspectiveCamera>(null);
@@ -40,6 +46,11 @@ export function CarController({
   const jumpPressed = useRef(false);
   // where the sled was last frame, to tell a respawn from driving
   const last = useRef<THREE.Vector3>();
+  // Shift and forward held last frame, so an empty meter clicks once a press
+  const triedBoost = useRef(false);
+  const lastHit = useRef(0); // performance.now() of the last hit sound
+  // how far round the sled the finish camera has swung, radians
+  const swing = useRef(0);
 
   const respawn = (placement = spawn ?? DEFAULT_SPAWN) => {
     if (bodyRef.current) {
@@ -120,6 +131,11 @@ export function CarController({
       setBoostSound(false);
       return IDLE;
     }
+    // after the finish, the race drives
+    if (on && phase === "finished" && autopilot?.current) {
+      setBoostSound(false);
+      return autopilot.current(body, dt);
+    }
     const keys = get();
     const wanted: DriveInput = {
       throttle: (keys.forward ? 1 : 0) - (keys.back ? 1 : 0),
@@ -128,7 +144,10 @@ export function CarController({
       jump,
     };
     // Shift spends the meter, only while driving forwards and while it lasts
-    const boost = wanted.boost && wanted.throttle > 0 && spendBoost(dt);
+    const trying = wanted.boost && wanted.throttle > 0;
+    const boost = trying && spendBoost(dt);
+    if (trying && !triedBoost.current && !boost) playBoostEmpty();
+    triedBoost.current = trying;
     const velocity = body.linvel();
     setBoostSound(boost, Math.hypot(velocity.x, velocity.z));
     return { ...wanted, boost };
@@ -136,21 +155,38 @@ export function CarController({
 
   // follow from behind using heading only, so the camera doesn't roll
   // or pitch when the sled tips over a ramp
-  const follow = ({ position, heading, jumped, dt }: RacerFrame) => {
+  const follow = ({ position, heading, jumped, boosting, speed, dt }: RacerFrame) => {
     if (jumped) playJump();
     // moved further than driving could: a respawn. Cut to it rather than
     // flying the camera there through the buildings.
     const cut =
       !last.current || last.current.distanceTo(position) > CUT_DISTANCE;
     last.current = position;
-    const smoothing = cut ? 1 : 1 - Math.exp(-CAMERA_FOLLOW * dt);
-    if (camera.current) {
-      const behind = position
+    const { on, phase } = getRace();
+    const finished = on && phase === "finished";
+    const smoothing = cut
+      ? 1
+      : 1 - Math.exp(-(finished ? FINISH_FOLLOW : CAMERA_FOLLOW) * dt);
+    const c = camera.current;
+    if (c) {
+      // after the finish, swing slowly round from behind, further out
+      swing.current = finished ? swing.current + FINISH_SWING * dt : 0;
+      const back = heading.clone().applyAxisAngle(UP, swing.current);
+      const goal = position
         .clone()
-        .addScaledVector(heading, -5)
-        .add(new THREE.Vector3(0, 2, 0));
-      camera.current.position.lerp(behind, smoothing);
-      camera.current.lookAt(position);
+        .addScaledVector(back, finished ? -FINISH_DISTANCE : -5)
+        .add(new THREE.Vector3(0, finished ? FINISH_HEIGHT : 2, 0));
+      c.position.lerp(goal, smoothing);
+      c.lookAt(position);
+
+      // wider the faster it goes, and wider still while boosting
+      const fov = finished
+        ? FOV
+        : FOV +
+          SPEED_FOV * Math.min(speed / MAX_SPEED, 1.5) +
+          (boosting ? BOOST_FOV : 0);
+      c.fov += (fov - c.fov) * (1 - Math.exp(-FOV_RATE * dt));
+      c.updateProjectionMatrix();
     } else if (orbit.current) {
       orbit.current.target.lerp(position, smoothing);
     }
@@ -161,7 +197,12 @@ export function CarController({
       {isOrbit ? (
         <OrbitControls ref={orbit} />
       ) : (
-        <PerspectiveCamera position={[0, 30, 0]} makeDefault ref={camera} />
+        <PerspectiveCamera
+          position={[0, 30, 0]}
+          fov={FOV}
+          makeDefault
+          ref={camera}
+        />
       )}
       <Racer
         bodyRef={bodyRef}
@@ -169,6 +210,12 @@ export function CarController({
         paused={paused}
         input={input}
         onFrame={follow}
+        onHit={(change, kind) => {
+          const now = performance.now();
+          if (change < HIT_MIN || now - lastHit.current < HIT_GAP) return;
+          lastHit.current = now;
+          playHit(Math.min(change / HIT_FULL, 1), kind);
+        }}
         player
       />
     </>
@@ -180,3 +227,25 @@ export function CarController({
 const CAMERA_FOLLOW = 8;
 // metres in one frame; boosting covers about 2 in a slow (1/20s) frame
 const CUT_DISTANCE = 20;
+const UP = new THREE.Vector3(0, 1, 0);
+
+// Field of view, degrees: FOV standing still, up to 9 more at boost speed,
+// and BOOST_FOV more while boosting, eased in and out at FOV_RATE per second.
+const FOV = 50;
+const SPEED_FOV = 6; // per MAX_SPEED
+const BOOST_FOV = 12;
+const FOV_RATE = 4;
+
+// After the finish: further out and higher, swinging round the sled once
+// every ~18s, and following more loosely
+const FINISH_DISTANCE = 6.5;
+const FINISH_HEIGHT = 1.6;
+const FINISH_SWING = 0.35; // rad/s
+const FINISH_FOLLOW = 3;
+
+// Hit sounds: a change in speed of HIT_MIN m/s or more is heard, at full
+// volume from HIT_FULL; at most one every HIT_GAP ms, as a scrape along a
+// wall is a run of contacts
+const HIT_MIN = 2;
+const HIT_FULL = 15;
+const HIT_GAP = 120;

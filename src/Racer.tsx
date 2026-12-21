@@ -9,7 +9,7 @@ import {
 } from "@react-three/rapier";
 import { RefObject, useRef } from "react";
 import * as THREE from "three";
-import { DriveInput, driveSled } from "./driving";
+import { DriveInput, driveSled, GROUND_SPEED } from "./driving";
 import { groundAt } from "./ground";
 import type { Placement } from "./layout";
 import { Sled } from "./Sled";
@@ -19,7 +19,15 @@ export type RacerFrame = {
   position: THREE.Vector3;
   heading: THREE.Vector3; // on the ground plane, unit length
   jumped: boolean; // left the ground this frame
+  boosting: boolean;
+  speed: number; // m/s, on the ground plane
   dt: number;
+};
+
+// What a sled's body carries, for presents and collisions to read.
+export type RacerData = {
+  player: boolean;
+  onPresent?: () => void; // a present was driven through
 };
 
 /**
@@ -39,6 +47,8 @@ export function Racer({
   onFrame,
   color,
   player = false,
+  onPresent,
+  onHit,
 }: {
   bodyRef: RefObject<RapierRigidBody>;
   start: Placement; // where the body is created
@@ -46,7 +56,10 @@ export function Racer({
   input: (body: RapierRigidBody, dt: number) => DriveInput;
   onFrame?: (frame: RacerFrame) => void;
   color?: string; // the car's paint; the model's red if not given
-  player?: boolean; // only the player collects presents
+  player?: boolean;
+  onPresent?: () => void;
+  // ran into something: how hard (the change in speed, m/s) and what
+  onHit?: (speedChange: number, kind: "wall" | "sled") => void;
 }) {
   const shadow = useRef<THREE.Group>(null);
   const lean = useRef<THREE.Group>(null);
@@ -58,6 +71,9 @@ export function Racer({
   const grounded = useRef(false);
   // where the sled was last frame
   const last = useRef<THREE.Vector3>();
+  // its velocity as driving left it, to tell how hard a collision was
+  const lastVelocity = useRef(new THREE.Vector3());
+  const flames = useRef<THREE.Group>(null);
 
   useFrame((_, delta) => {
     const body = bodyRef.current;
@@ -120,7 +136,22 @@ export function Racer({
     if (jump) {
       jumpLock.current = JUMP_LOCK;
     }
-    const heading = driveSled(body, { ...wanted, jump }, ground, dt);
+    const grip = GROUND_SPEED[under.surface];
+    const heading = driveSled(body, { ...wanted, jump }, ground, dt, grip);
+    const boosting = wanted.boost && wanted.throttle > 0;
+    lastVelocity.current.copy(body.linvel() as THREE.Vector3Like);
+
+    // flames out the back while boosting, flickering
+    if (flames.current) {
+      flames.current.visible = boosting;
+      if (boosting) {
+        flames.current.scale.set(
+          THREE.MathUtils.randFloat(0.85, 1.1),
+          THREE.MathUtils.randFloat(0.85, 1.1),
+          THREE.MathUtils.randFloat(0.6, 1.25)
+        );
+      }
+    }
 
     // Lean into turns, by how hard the sled is being pushed sideways.
     // Sideways (centripetal) acceleration = forward speed × yaw rate. tanh
@@ -149,7 +180,16 @@ export function Racer({
     shadow.current?.position.set(position.x, under.y + 0.01, position.z);
 
     last.current = position.clone();
-    onFrame?.({ body, position, heading, jumped: jump, dt });
+    const v = body.linvel();
+    onFrame?.({
+      body,
+      position,
+      heading,
+      jumped: jump,
+      boosting,
+      speed: Math.hypot(v.x, v.z),
+      dt,
+    });
   });
 
   return (
@@ -174,11 +214,27 @@ export function Racer({
         // be up to 0.5s (the long frame while the city's colliders are built,
         // a tab switch), which is enough to drive through one.
         ccd
-        userData={{ player }}
+        userData={{ player, onPresent } satisfies RacerData}
+        onCollisionEnter={({ other }) => {
+          const body = bodyRef.current;
+          if (!onHit || !body || other.collider.isSensor()) return;
+          // how much the hit changed the sled's speed
+          const change = new THREE.Vector3()
+            .copy(body.linvel() as THREE.Vector3Like)
+            .sub(lastVelocity.current)
+            .setY(0)
+            .length();
+          const data = other.rigidBody?.userData as RacerData | undefined;
+          onHit(change, data?.player !== undefined ? "sled" : "wall");
+        }}
       >
         {/* visual only: the collider below doesn't lean */}
         <group ref={lean}>
           <Sled scale={0.2} giraffeRef={giraffe} color={color} />
+          <group ref={flames} visible={false}>
+            <Flame x={-0.13} />
+            <Flame x={0.13} />
+          </group>
         </group>
         {/* For walls, trees and the other sleds; the ground is looked up.
             A box with rounded edges, the size of the old hull (0.55 × 0.39 ×
@@ -204,6 +260,34 @@ export function Racer({
     </>
   );
 }
+
+// A boost flame from one exhaust: a pale blue cone with a white core,
+// pointing back, drawn additively so it glows over what's behind it.
+function Flame({ x }: { x: number }) {
+  return (
+    <group position={[x, 0.26, -0.68]} rotation-x={-Math.PI / 2}>
+      <mesh position-y={FLAME_LENGTH / 2} material={FLAME_OUTER}>
+        <coneGeometry args={[0.08, FLAME_LENGTH, 10]} />
+      </mesh>
+      <mesh position-y={FLAME_LENGTH / 4} material={FLAME_CORE}>
+        <coneGeometry args={[0.045, FLAME_LENGTH / 2, 10]} />
+      </mesh>
+    </group>
+  );
+}
+
+const FLAME_LENGTH = 0.55;
+const flameMaterial = (color: string, opacity: number) =>
+  new THREE.MeshBasicMaterial({
+    color,
+    transparent: true,
+    opacity,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+  });
+const FLAME_OUTER = flameMaterial("#4fa8ff", 0.8);
+const FLAME_CORE = flameMaterial("#ffffff", 0.9);
 
 // The ground, jump timing and the collider. Metres unless noted.
 const STEP_UP = 0.5; // ground up to this far above the runners is driven onto
