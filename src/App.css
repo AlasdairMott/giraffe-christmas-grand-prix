@@ -130,29 +130,9 @@ body,
   overflow-wrap: anywhere;
 }
 
-/* the engine class, above Start, as in the menus */
-.loading .menu-choice {
-  margin-top: 18px;
-}
-
-.loading .menu-choice button {
-  flex: 1;
-  padding: 8px 0;
-  border: none;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.12);
-  color: white;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.loading .menu-choice button[aria-pressed="true"] {
-  box-shadow: inset 0 0 0 2px white;
-}
-
 .start-button {
   width: 100%;
-  margin-top: 8px;
+  margin-top: 18px;
   padding: 10px;
   border: none;
   border-radius: 6px;
@@ -560,4 +540,111 @@ a:hover {
   left: 50%;
   transform: translateX(-50%);
   font-size: 18px;
+}
+
+/* The main menu, over the camera circling the course: the logo at the top,
+   outlined in navy like the HUD lettering so it reads over snow, and a row
+   of bubbles like the item box at the bottom. The one with the keyboard
+   focus, or under the pointer, grows and darkens. It fades in once the
+   splash has faded out (.fullscreen), so the two don't cross. */
+.title {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  padding: 4vh 16px 6vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+  animation: title-in 0.5s ease-out 1s backwards;
+}
+
+@keyframes title-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.title-logo {
+  width: min(520px, 70vw);
+  filter: drop-shadow(2px 0 0 var(--hud-outline))
+    drop-shadow(-2px 0 0 var(--hud-outline))
+    drop-shadow(0 2px 0 var(--hud-outline))
+    drop-shadow(0 -2px 0 var(--hud-outline))
+    drop-shadow(0 4px 0 var(--hud-shadow));
+}
+
+.title-menu {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  pointer-events: auto;
+}
+
+/* the race's classes, and Explore set apart from them */
+.title-options {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 14px 36px;
+}
+
+.title-race {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.title-label {
+  font-size: 30px;
+}
+
+.title-classes {
+  display: flex;
+  gap: 14px;
+}
+
+.bubble {
+  box-sizing: border-box;
+  min-width: 110px;
+  padding: 12px 20px;
+  border: 4px solid white;
+  border-radius: 18px;
+  background: var(--hud-fill);
+  box-shadow:
+    0 0 0 2px var(--hud-outline),
+    0 4px 0 2px var(--hud-shadow);
+  cursor: pointer;
+  transition:
+    transform 0.1s,
+    background 0.1s;
+}
+
+.bubble .outlined {
+  font-size: 26px;
+}
+
+/* index.css gives buttons a coloured border on hover and a focus ring */
+.bubble:focus {
+  outline: none;
+}
+
+.bubble:hover,
+.bubble:focus-visible {
+  border-color: white;
+  transform: scale(1.08);
+  background: rgba(20, 26, 51, 0.8);
+}
+
+.title-note {
+  max-width: 460px;
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.3;
+  text-align: center;
+  white-space: normal;
 }

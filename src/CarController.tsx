@@ -26,6 +26,7 @@ import {
 import type { Placement } from "./layout";
 import { getRace, onGrid, RaceView } from "./raceState";
 import { DriveInput, IDLE, MAX_SPEED, placeAt } from "./driving";
+import { cameraHeld } from "./flyover";
 import { groundAt } from "./ground";
 import type { Autopilot } from "./Race";
 import { Racer, RacerFrame } from "./Racer";
@@ -44,7 +45,9 @@ const DEFAULT_SPAWN: Placement = { position: new THREE.Vector3(0, 3, 0), yaw: 0 
 /**
  * The player's sled: keyboard in, follow camera out. After the finish the
  * race's autopilot drives instead and the camera circles the sled. Before
- * the first countdown on a course the race flies the camera (flyover.ts).
+ * a race's first countdown the race flies the camera, and behind the main
+ * menu and into Explore, Cinematic does; the sled is held still meanwhile
+ * (flyover.ts).
  */
 export function CarController({
   bodyRef,
@@ -219,10 +222,11 @@ export function CarController({
     const { on, phase } = getRace();
     const was = lastPhase.current;
     lastPhase.current = phase;
-    // held on the grid until the countdown ends, timing how long the
-    // throttle's been held through it
-    if (on && onGrid(phase)) {
-      held.current = phase === "countdown" && keys.forward ? held.current + dt : 0;
+    // held while a cinematic has the camera, and on the grid until the
+    // countdown ends, timing how long the throttle's been held through it
+    if (cameraHeld() || (on && onGrid(phase))) {
+      held.current =
+        on && phase === "countdown" && keys.forward ? held.current + dt : 0;
       steer.current = 0;
       return IDLE;
     }
@@ -298,15 +302,15 @@ export function CarController({
       (1 - Math.exp(-DRIFT_SWING_RATE * dt));
     setBoostSound(boosting, speed);
     const { on, phase } = getRace();
-    // the race has the camera
-    if (on && phase === "intro") {
+    // the race or a cinematic has the camera
+    if (cameraHeld() || (on && phase === "intro")) {
       wasIntro.current = true;
       last.current = position;
       return;
     }
     // Moved further than driving could: a respawn. Cut to it rather than
     // flying the camera there through the buildings. The same after the
-    // flyover, which ends where the camera would be.
+    // flyover or the swoop, which end where the camera would be.
     const cut =
       !last.current ||
       last.current.distanceTo(position) > CUT_DISTANCE ||

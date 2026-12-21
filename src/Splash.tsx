@@ -1,7 +1,6 @@
 import splash from "/splash.svg";
 import { useProgress } from "@react-three/drei";
 import { Suspense, cloneElement, useEffect, useState } from "react";
-import { setEngineClass } from "./engineClass";
 import {
   LABELS,
   STEPS,
@@ -12,7 +11,6 @@ import {
   requestModel,
   useLoading,
 } from "./loading";
-import { ClassChoice } from "./PauseMenu";
 
 const MARKS: Record<Status, string> = {
   pending: "○",
@@ -46,7 +44,9 @@ export default function Intro({ children }: { children: JSX.Element }) {
 
   const loaded = isLoaded(loading);
   const failed = hasFailed(loading);
-  // without a city you can still drive around, but only by choice
+  // Begin starts the music and fades this out, to the camera circling the
+  // course behind the main menu. Without a city you can still drive
+  // around, but only by choice.
   const canStart = loaded || (failed && loading.status.assets === "done");
 
   const detail = (step: Step) => {
@@ -98,13 +98,12 @@ export default function Intro({ children }: { children: JSX.Element }) {
                 ))}
               </ol>
               {failed && <p className="loading-error">{loading.error}</p>}
-              <ClassChoice onPick={setEngineClass} />
               <button
                 className="start-button"
                 disabled={!canStart}
                 onClick={() => setStarted(true)}
               >
-                {loaded ? "Start" : failed ? "Start without the city" : "Loading"}
+                {loaded ? "Begin" : failed ? "Begin without the city" : "Loading"}
               </button>
             </div>
           </div>

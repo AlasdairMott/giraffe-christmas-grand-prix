@@ -6,21 +6,26 @@ import { CityScene } from "./CityScene";
 import { CarController } from "./CarController";
 import type { CityLayout } from "./layout";
 import { onCourse, Progress } from "./raceState";
-import { Autopilot, Race } from "./Race";
+import { Autopilot, Course, Race } from "./Race";
 import { SnowSpray } from "./SnowSpray";
 import { Snowfall } from "./Snowfall";
 import { ItemsWorld } from "./ItemsWorld";
+import { Cinematic } from "./Cinematic";
+import { clearItems } from "./items";
+import type { Mode } from "./MainMenu";
 
 export const PhysicsScene = ({
-  started,
+  mode,
   paused,
   resets,
   cityVersion,
+  onCourse: onHasCourse,
 }: {
-  started: boolean; // the splash has gone
+  mode: Mode;
   paused: boolean;
   resets: number; // each change sends the sled back to the start
   cityVersion: number; // each change reloads the city from Giraffe
+  onCourse: (has: boolean) => void; // whether the city has a loop to race
 }) => {
   const [sub] = useKeyboardControls<Controls>();
   const [isDebug, setIsDebug] = useState(false);
@@ -31,7 +36,15 @@ export const PhysicsScene = ({
   const playerProgress = useRef<Progress>();
   // set by the race: drives the player's sled after the finish
   const autopilot = useRef<Autopilot>();
+  // 1 as the player finishes a lap, fading to 0: see FinishGate
+  const flash = useRef(0);
   const course = city?.layout.course;
+
+  useEffect(() => onHasCourse(course !== undefined), [course, onHasCourse]);
+  // items left lying from the last race or drive
+  useEffect(() => {
+    clearItems();
+  }, [mode]);
 
   useEffect(
     () =>
@@ -48,7 +61,7 @@ export const PhysicsScene = ({
 
   // in a race, back on the road where the player left it
   const rescue = () =>
-    course && playerProgress.current
+    course && mode === "race" && playerProgress.current
       ? onCourse(course.loop, playerProgress.current.s)
       : undefined;
 
@@ -72,16 +85,24 @@ export const PhysicsScene = ({
         rescue={rescue}
         autopilot={autopilot}
       />
-      {course && (
+      <Cinematic
+        mode={mode}
+        paused={paused}
+        course={course}
+        spawn={city?.layout.spawn}
+        sled={playerBody}
+      />
+      {course && <Course key={`course ${city.id}`} course={course} flash={flash} />}
+      {course && mode === "race" && (
         <Race
-          key={city.id}
+          key={`race ${city.id}`}
           course={course}
           playerBody={playerBody}
           playerProgress={playerProgress}
-          started={started}
           paused={paused}
           round={resets}
           autopilot={autopilot}
+          flash={flash}
         />
       )}
     </Physics>

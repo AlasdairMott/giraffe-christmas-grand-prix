@@ -48,7 +48,7 @@ import {
 import { setSleighTrack } from "./sleigh";
 import { dots, setMinimap } from "./minimap";
 import { clearFireworks, launch } from "./fireworks";
-import { FLYOVER_TIME, makeFlyover } from "./flyover";
+import { makeFlyover, Move, placementOf } from "./flyover";
 import { groundAt } from "./ground";
 import { playCountdown, playFinish, playLap, setMusicRate } from "./sfx";
 
@@ -162,27 +162,28 @@ const startClock = (): Clock => ({
 
 /**
  * Laps of a drawn loop against OPPONENTS computer-driven sleds. Flies the
- * camera over the course the first time, holds everyone on the grid
- * through a countdown, tracks how far each racer has gone, and publishes
- * the player's lap and place for the HUD.
+ * camera from wherever it is over the grid the first time, holds everyone
+ * on the grid through a countdown, tracks how far each racer has gone, and
+ * publishes the player's lap and place for the HUD. Mounted for a race
+ * only; Course is the road's furniture.
  */
 export function Race({
   course,
   playerBody,
   playerProgress,
-  started,
   paused,
   round,
   autopilot,
+  flash,
 }: {
   course: RaceCourse;
   playerBody: RefObject<RapierRigidBody>;
   // the player's progress, kept here; read for the player's reset
   playerProgress: MutableRefObject<Progress | undefined>;
-  started: boolean; // the countdown waits for the splash to go
   paused: boolean;
   round: number; // each change restarts the race
   autopilot: MutableRefObject<Autopilot | undefined>; // set here
+  flash: MutableRefObject<number>; // set to 1 as the player finishes a lap
 }) {
   const { loop, grid, width } = course;
   // how far right or left of the centreline a sled stays fully on the road
@@ -225,17 +226,11 @@ export function Race({
     }),
     [playerBody]
   );
-  // 1 when the player crosses the line, fading to 0; lights up the gate
-  const flash = useRef(0);
-  const gate = useMemo(() => loop.placement(0), [loop]);
   const camera = useThree((state) => state.camera);
-  // The flyover plays once, before the first countdown on this course (a
-  // new course is a new Race); a restart goes straight to the countdown.
-  const flyover = useMemo(
-    () => makeFlyover(loop, width, grid[0], grid[grid.length - 1]),
-    [loop, width, grid]
-  );
-  const flown = useRef(false);
+  // The flyover plays once, before the first countdown (each race from the
+  // menu is a new Race), from where the camera is then; a restart goes
+  // straight to the countdown.
+  const flyover = useRef<Move>();
   const skip = useRef(false); // any key or click, to skip the flyover
   useEffect(() => {
     const press = (event: Event) => {
@@ -277,36 +272,19 @@ export function Race({
       setRace(NO_RACE);
       clearFireworks();
       setMusicRate(1);
+      clearItems();
+      // out of a race, items come at middling odds
+      sleds.forEach((sled) => (sled.race = undefined));
     },
     []
   );
 
-  const pads = useMemo(() => findPads(loop, width), [loop, width]);
-  // bunting over the start line and each pad, on a pole BUNTING_OUT past
-  // either edge of the road
-  const bunting = useMemo(
-    () =>
-      [0, ...pads.map((pad) => pad.s)].map((s): Span => {
-        const side = (right: number) => {
-          const { position } = loop.placement(s, right);
-          return position.setY(groundAt(position.x, position.z, position.y + 2).y);
-        };
-        const out = width / 2 + BUNTING_OUT;
-        return { left: side(-out), right: side(out) };
-      }),
-    [loop, pads, width]
-  );
   useEffect(() => {
-    setPads(pads);
     setSleighTrack(loop);
     return () => {
-      setPads([]);
       setSleighTrack(undefined);
-      clearItems();
-      // out of a race, items come at middling odds
-      sleds.forEach((sled) => (sled.race = undefined));
     };
-  }, [pads, loop]);
+  }, [loop]);
 
   // the map: the loop, and a dot for each sled, the player's drawn last (on top)
   useEffect(() => {
@@ -327,19 +305,22 @@ export function Race({
     const dt = Math.min(delta, 0.5);
     const c = clock.current;
 
-    if (c.phase === "waiting" && started) {
-      c.phase = flown.current ? "countdown" : "intro";
-      flown.current = true;
+    if (c.phase === "waiting") {
+      c.phase = flyover.current ? "countdown" : "intro";
+      flyover.current ??= makeFlyover(
+        loop,
+        width,
+        grid[0],
+        grid[grid.length - 1],
+        camera
+      );
       skip.current = false;
     }
-    if (c.phase === "intro") {
+    if (c.phase === "intro" && flyover.current) {
+      const { time, place } = flyover.current;
       c.intro += dt;
-      const done = skip.current || c.intro >= FLYOVER_TIME;
-      const nose = new THREE.Vector3(0, 0, 1).applyQuaternion(quat(body.rotation()));
-      flyover.place(camera, done ? 1 : c.intro / FLYOVER_TIME, {
-        position: vec3(body.translation()),
-        yaw: Math.atan2(nose.x, nose.z),
-      });
+      const done = skip.current || c.intro >= time;
+      place(camera, done ? 1 : c.intro / time, placementOf(body));
       if (done) c.phase = "countdown";
     } else if (c.phase === "countdown") {
       c.countdown -= dt;
@@ -357,7 +338,7 @@ export function Race({
           if (Math.random() < ROCKET_CHANCE) o.kit.boost = ROCKET_BOOST;
         });
       }
-    } else if (c.phase !== "waiting") {
+    } else {
       c.time += dt;
     }
     const racing = c.phase === "racing" || c.phase === "finished";
@@ -628,6 +609,47 @@ export function Race({
           input={(body, dt) => drive(o, body, dt, pace(o.rank))}
         />
       ))}
+    </>
+  );
+}
+
+/**
+ * The road's furniture, raced on or not: the gate at the start line, the
+ * boost pads, and bunting over them.
+ */
+export function Course({
+  course,
+  flash,
+}: {
+  course: RaceCourse;
+  flash: MutableRefObject<number>; // see FinishGate
+}) {
+  const { loop, width } = course;
+  const gate = useMemo(() => loop.placement(0), [loop]);
+  const pads = useMemo(() => findPads(loop, width), [loop, width]);
+  // bunting over the start line and each pad, on a pole BUNTING_OUT past
+  // either edge of the road
+  const bunting = useMemo(
+    () =>
+      [0, ...pads.map((pad) => pad.s)].map((s): Span => {
+        const side = (right: number) => {
+          const { position } = loop.placement(s, right);
+          return position.setY(groundAt(position.x, position.z, position.y + 2).y);
+        };
+        const out = width / 2 + BUNTING_OUT;
+        return { left: side(-out), right: side(out) };
+      }),
+    [loop, pads, width]
+  );
+  useEffect(() => {
+    setPads(pads);
+    return () => {
+      setPads([]);
+    };
+  }, [pads]);
+
+  return (
+    <>
       <FinishGate placement={gate} width={width} flash={flash} />
       <BoostPads pads={pads} />
       <Bunting spans={bunting} />
@@ -705,7 +727,8 @@ const FLASH_FADE = 3; // per second
 
 /**
  * A see-through curtain standing across the road at the start line, which
- * the sleds drive through. No collider.
+ * the sleds drive through. No collider. flash: 1 when the player crosses
+ * the line in a race, fading to 0 here; lights it up.
  */
 function FinishGate({
   placement,

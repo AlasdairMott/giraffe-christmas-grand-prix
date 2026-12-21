@@ -12,7 +12,13 @@ import { playRouletteStop, playRouletteTick } from "./sfx";
  * too. Through the flyover, only how to skip it. The lettering is
  * outlined (.outlined in App.css).
  */
-export function Hud({ onRestart }: { onRestart: () => void }) {
+export function Hud({
+  onRestart,
+  onMainMenu,
+}: {
+  onRestart: () => void;
+  onMainMenu: () => void;
+}) {
   const race = useRace();
   if (race.on && race.phase === "intro") {
     return <div className="outlined hud-hint">Press any key to skip</div>;
@@ -90,6 +96,7 @@ export function Hud({ onRestart }: { onRestart: () => void }) {
             <button className="primary" onClick={onRestart}>
               Race again
             </button>
+            <button onClick={onMainMenu}>Main menu</button>
           </div>
         </div>
       )}

@@ -14,6 +14,7 @@ import { Controls } from "./enums";
 import { toggleFullscreen } from "./fullscreen";
 import { CITY_STEPS, setStep, useLoading } from "./loading";
 import { MenuView, PauseButton, PauseMenu } from "./PauseMenu";
+import { MainMenu, Mode } from "./MainMenu";
 import { setEngineClass } from "./engineClass";
 import { useRace } from "./raceState";
 import { Hud } from "./Hud";
@@ -50,10 +51,15 @@ export function WrappedApp() {
   );
 }
 
+// started: Begin has been pressed on the splash
 function App({ started = false }: { started?: boolean }) {
   const [sub] = useKeyboardControls<Controls>();
+  const [mode, setMode] = useState<Mode>("menu");
+  // the pause menu, over any mode
   const [menu, setMenu] = useState<MenuView>("closed");
   const paused = menu !== "closed";
+  // whether the city has a loop to race
+  const [hasCourse, setHasCourse] = useState(false);
   // bumped to send the sled back to the start
   const [resets, setResets] = useState(0);
   // bumped to load the city again from Giraffe
@@ -64,11 +70,20 @@ function App({ started = false }: { started?: boolean }) {
     CITY_STEPS.some((step) =>
       ["pending", "active"].includes(loading.status[step])
     );
-  const reloadCity = () => setCityVersion((n) => n + 1);
   const racing = useRace().on;
   const { filter } = useGraphics();
   const dpr = useCanvasDpr(filter);
   const restart = () => setResets((n) => n + 1);
+  // each mode starts with the sled back on the grid, or at the start
+  const play = (next: Mode) => {
+    restart();
+    setMode(next);
+    setMenu("closed");
+  };
+  const reloadCity = () => {
+    setCityVersion((n) => n + 1);
+    play("menu");
+  };
   // set while our own toggle is leaving fullscreen, so that doesn't pause
   const leavingFullscreen = useRef(false);
 
@@ -142,10 +157,11 @@ function App({ started = false }: { started?: boolean }) {
             children mount together once the last file arrives */}
         <Suspense fallback={null}>
           <PhysicsScene
-            started={started}
+            mode={mode}
             paused={paused}
             resets={resets}
             cityVersion={cityVersion}
+            onCourse={setHasCourse}
           />
           <Environment preset="forest" background={false} />
           <Music playing={started} />
@@ -157,18 +173,32 @@ function App({ started = false }: { started?: boolean }) {
         <>
           <PauseButton onClick={() => setMenu("pause")} />
           <CityReload version={cityVersion} onReload={reloadCity} />
-          <Hud onRestart={restart} />
+          {mode === "menu" ? (
+            <MainMenu
+              hasCourse={hasCourse}
+              onRace={(engineClass) => {
+                setEngineClass(engineClass);
+                play("race");
+              }}
+              onExplore={() => play("explore")}
+            />
+          ) : (
+            <Hud onRestart={restart} onMainMenu={() => play("menu")} />
+          )}
         </>
       )}
       {paused && (
         <PauseMenu
           view={menu}
           setView={setMenu}
+          mode={mode}
+          hasCourse={hasCourse}
           racing={racing}
           onReset={() => {
             restart();
             setMenu("closed");
           }}
+          onMainMenu={() => play("menu")}
           onClass={(engineClass) => {
             setEngineClass(engineClass);
             if (racing) {
@@ -177,14 +207,7 @@ function App({ started = false }: { started?: boolean }) {
             }
           }}
           onFullscreen={fullscreen}
-          onReloadCity={
-            reloading
-              ? undefined
-              : () => {
-                  reloadCity();
-                  setMenu("closed");
-                }
-          }
+          onReloadCity={reloading ? undefined : reloadCity}
         />
       )}
     </>

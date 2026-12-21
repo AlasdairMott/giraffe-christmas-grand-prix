@@ -1,6 +1,7 @@
 import { CLASSES, EngineClass, useEngineClass } from "./engineClass";
 import { canFullscreen, useIsFullscreen } from "./fullscreen";
 import { FILTERS, setGraphics, useGraphics } from "./graphics";
+import type { Mode } from "./MainMenu";
 import { LAPS, OPPONENTS, useRaceNote } from "./raceState";
 
 export type MenuView = "closed" | "pause" | "help" | "graphics";
@@ -17,43 +18,60 @@ const controls = (racing: boolean): [string, string][] => [
   ["H", "This help"],
 ];
 
+/**
+ * Paused in a race or exploring, or the options from the main menu (which
+ * has the class and nothing to restart).
+ */
 export function PauseMenu({
   view,
   setView,
+  mode,
+  hasCourse,
   racing,
   onReset,
+  onMainMenu,
   onClass,
   onFullscreen,
   onReloadCity,
 }: {
   view: Exclude<MenuView, "closed">;
   setView: (view: MenuView) => void;
+  mode: Mode;
+  hasCourse: boolean; // the city has a loop to race
   racing: boolean; // laps of a drawn loop, rather than driving freely
   onReset: () => void;
+  onMainMenu: () => void;
   onClass: (engineClass: EngineClass) => void; // in a race, restarts it
   onFullscreen: () => void;
   onReloadCity?: () => void; // undefined while a reload is running
 }) {
   const isFullscreen = useIsFullscreen();
   const raceNote = useRaceNote();
+  const inMenu = mode === "menu";
+  const title = inMenu ? "Options" : "Paused";
 
   return (
     <div className="menu-backdrop">
       {view === "pause" ? (
-        <div className="menu" role="dialog" aria-label="Paused">
-          <h2>Paused</h2>
+        <div className="menu" role="dialog" aria-label={title}>
+          <h2>{title}</h2>
           <button className="primary" autoFocus onClick={() => setView("closed")}>
-            Resume
+            {inMenu ? "Back" : "Resume"}
           </button>
-          <button onClick={onReset}>
-            {racing ? "Restart race" : "Back to start"}
-          </button>
-          <p>Class</p>
-          <ClassChoice onPick={onClass} />
-          {racing && (
-            <p className="menu-note">
-              Picking another class restarts the race.
-            </p>
+          {!inMenu && (
+            <>
+              <button onClick={onReset}>
+                {racing ? "Restart race" : "Back to start"}
+              </button>
+              <button onClick={onMainMenu}>Main menu</button>
+              <p>Class</p>
+              <ClassChoice onPick={onClass} />
+              {racing && (
+                <p className="menu-note">
+                  Picking another class restarts the race.
+                </p>
+              )}
+            </>
           )}
           <button onClick={onReloadCity} disabled={!onReloadCity}>
             {onReloadCity ? "Reload city from Giraffe" : "Reloading city"}
@@ -68,7 +86,10 @@ export function PauseMenu({
               The page this game is shown in doesn't allow fullscreen.
             </p>
           )}
-          {raceNote && <p className="menu-note">{raceNote}</p>}
+          {/* which loop is raced, or why there isn't one */}
+          {raceNote && !(hasCourse && mode === "explore") && (
+            <p className="menu-note">{raceNote}</p>
+          )}
           <p className="menu-note">{buildStamp()}</p>
         </div>
       ) : view === "graphics" ? (
@@ -76,7 +97,7 @@ export function PauseMenu({
       ) : (
         <div className="menu" role="dialog" aria-label="Help">
           <h2>Help</h2>
-          {racing ? (
+          {hasCourse && mode !== "explore" ? (
             <p>
               Race {LAPS} laps of the road you drew, against {OPPONENTS} other
               sleds. Press forward in the last half second before Go for a
@@ -95,8 +116,11 @@ export function PauseMenu({
           ) : (
             <p>
               Drive around the city and collect the presents. Each one gives
-              you an item. Draw a road in Giraffe that ends where it starts,
-              reload, and you can race laps of it.
+              you an item.{" "}
+              {hasCourse
+                ? "Go back to the main menu to race laps of the road you drew."
+                : `Draw a road in Giraffe that ends where it starts, reload,
+                  and you can race laps of it.`}
             </p>
           )}
           <dl className="controls">
