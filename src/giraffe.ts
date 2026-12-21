@@ -11,13 +11,29 @@ import * as THREE from "three";
 export type Road = {
   id: string;
   coordinates: [number, number][]; // lng, lat
+  radii: number[]; // corner radius at each point, metres; 0 is a sharp corner
+  width?: number; // of the carriageway, metres
   shape: string; // the GeoJSON geometry type it came from
 };
 
-// the parts of a drawn feature read here (Giraffe's full types aren't installed)
+// the parts of the drawing read here (Giraffe's full types aren't installed)
 type DrawnFeature = {
   geometry?: { type?: string; coordinates?: unknown };
-  properties?: { type?: string; id?: unknown };
+  properties?: {
+    id?: unknown;
+    type?: string;
+    usage?: string;
+    curves?: ({ r?: number } | null)[]; // one per point
+    roadWidth?: number;
+  };
+};
+type Drawing = {
+  features?: DrawnFeature[];
+  GiraffeProjectApp?: {
+    featureCategories?: {
+      usage?: Record<string, { join?: { type?: string } } | undefined>;
+    };
+  };
 };
 
 // The JSON of the drawn features the current city was laid out from, and
@@ -50,18 +66,26 @@ export const useDrawingChanged = () =>
   );
 
 /**
- * The lines of drawn features of type "road". Giraffe draws roads as lines;
- * a multi-line gives each of its lines, and a polygon (perhaps a road closed
- * on itself) gives its outline. Marks the current drawing as the one laid
- * out.
+ * The lines of drawn roads. Giraffe draws roads as lines; a multi-line gives
+ * each of its lines, and a polygon gives its outline. Marks the current
+ * drawing as the one laid out.
  */
 export function getRoads(): Road[] {
-  const drawing = giraffeState.get("rawSections");
+  const drawing = giraffeState.get("rawSections") as unknown as
+    | Drawing
+    | undefined;
   usedDrawing = JSON.stringify(drawing);
   setChanged(false);
-  const features = (drawing?.features ?? []) as DrawnFeature[];
+  // A drawn road usually has no type of its own: its properties say usage
+  // "Road", and the project's "Road" usage says type "road".
+  const usages = drawing?.GiraffeProjectApp?.featureCategories?.usage ?? {};
+  const typeOf = (p: DrawnFeature["properties"]) =>
+    p?.type ??
+    (p?.usage ? usages[p.usage]?.join?.type : undefined) ??
+    (p?.usage === "Road" ? "road" : undefined);
+  const features = drawing?.features ?? [];
   const roads = features.flatMap(({ geometry, properties }) => {
-    if (properties?.type !== "road" || !geometry) return [];
+    if (typeOf(properties) !== "road" || !geometry || !properties) return [];
     const c = geometry.coordinates as never;
     const lines: [number, number][][] =
       geometry.type === "LineString"
@@ -76,6 +100,11 @@ export function getRoads(): Road[] {
       .map((coordinates) => ({
         id: String(properties.id),
         coordinates,
+        // curves are given per point of a single line
+        radii: coordinates.map((_, i) =>
+          geometry.type === "LineString" ? (properties.curves?.[i]?.r ?? 0) : 0
+        ),
+        width: properties.roadWidth,
         shape: String(geometry.type),
       }));
   });

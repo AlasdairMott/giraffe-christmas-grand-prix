@@ -22,7 +22,7 @@ import {
 import { setRaceNote } from "./raceState";
 import { nextPaint, requestModel, setStep, Step } from "./loading";
 import { addBoost, PRESENT_BOOST } from "./boost";
-import { CityLayout, layoutCity, Placement } from "./layout";
+import { CityLayout, layoutCity, Placement, roundCorners } from "./layout";
 import { playPresent } from "./sfx";
 import { Trees } from "./Trees";
 
@@ -109,16 +109,21 @@ export const CityScene = ({
         if (cancelled) return;
         // read even without a centre: it marks this drawing as laid out
         const roads = getRoads();
+        const metres = centre ? metresPerUnit(centre, SCALE) : 1;
         const layout = layoutCity(
           meshes,
           centre
-            ? roads.map((road) =>
-                road.coordinates.map((lngLat) =>
-                  toGamePlan(lngLat, centre, SCALE)
-                )
-              )
+            ? roads.map((road) => ({
+                line: roundCorners(
+                  road.coordinates.map((lngLat) =>
+                    toGamePlan(lngLat, centre, SCALE)
+                  ),
+                  road.radii.map((r) => r / metres)
+                ),
+                width: road.width ? road.width / metres : undefined,
+              }))
             : [],
-          centre ? metresPerUnit(centre, SCALE) : 1
+          metres
         );
         setRaceNote(
           centre || roads.length === 0

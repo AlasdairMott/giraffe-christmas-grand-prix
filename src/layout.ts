@@ -14,6 +14,8 @@ export type Ramp = Placement;
 // the drawn road the presents follow: its centreline on the ground, start to
 // end (for a loop, not repeating the start)
 export type Track = { points: THREE.Vector3[]; startLine: Placement };
+// a drawn road on the ground plane (x, z), in order, corners already rounded
+export type DrawnRoad = { line: THREE.Vector2[]; width?: number };
 // a road drawn as a loop, raced in laps from its first point
 export type RaceCourse = {
   loop: Loop;
@@ -81,12 +83,12 @@ const DEFAULT_ROAD_WIDTH = 6; // when the track isn't over road meshes
 type Hit = { y: number; surface: Surface | "floor" };
 
 /**
- * roads: each drawn road as points on the ground plane (x, z), in order.
+ * roads: the drawn roads, in game units.
  * metres: metres on the ground per game unit, for distances in raceNote.
  */
 export function layoutCity(
   meshes: THREE.Mesh[],
-  roads: THREE.Vector2[][] = [],
+  roads: DrawnRoad[] = [],
   metres = 1
 ): CityLayout {
   // meshes must already have world matrices for the game world
@@ -118,11 +120,12 @@ export function layoutCity(
 
   // The race is on the longest loop; with no loop, the presents follow the
   // longest road.
-  const measured = roads.map((line) => {
+  const measured = roads.map(({ line, width }) => {
     const length = planLength(line);
     const gap = line[0].distanceTo(line[line.length - 1]);
     const closed = line.length > 2 && gap <= LOOP_GAP;
-    return { line, length, gap, closed, loop: closed && length >= MIN_LOOP };
+    const loop = closed && length >= MIN_LOOP;
+    return { line, width, length, gap, closed, loop };
   });
   type Measured = (typeof measured)[number];
   const longestOf = (list: Measured[]) =>
@@ -136,7 +139,8 @@ export function layoutCity(
     chosen && chosen.length > START_LINE_AT
       ? layTrack(chosen.line, probe, chosen.loop)
       : undefined;
-  const course = track && chosen?.loop ? layCourse(track, probe) : undefined;
+  const course =
+    track && chosen?.loop ? layCourse(track, probe, chosen.width) : undefined;
 
   const m = (d: number) => `${Math.round(d * metres)} m`;
   const raceNote = course
@@ -261,12 +265,14 @@ function layTrack(
   };
 }
 
+// width: as drawn, if known; otherwise measured on the road meshes
 function layCourse(
   track: Track,
-  probe: (x: number, z: number) => Hit
+  probe: (x: number, z: number) => Hit,
+  drawnWidth?: number
 ): RaceCourse {
   const loop = new Loop(track.points);
-  const width = roadWidth(track.points, probe);
+  const width = drawnWidth ?? roadWidth(track.points, probe);
   const spread = Math.min(width / 4, GRID_SPREAD);
   // two columns, the right one half a row further back, like a Formula 1 grid
   const grid = Array.from({ length: OPPONENTS + 1 }, (_, i) => {
@@ -298,6 +304,76 @@ function startOnStraight(loop: THREE.Vector2[]) {
   const along = Math.min(length, Math.max(gridLength() + 2, length / 2));
   const start = a.clone().lerp(b, along / length);
   return [start, ...loop.slice(best + 1, -1), ...loop.slice(0, best + 1), start];
+}
+
+// Corners are rounded in steps of this angle, as Giraffe does (turf's
+// lineArc with 16 steps)
+const ARC_STEP = Math.PI / 16;
+
+/**
+ * A polyline's corners rounded the way Giraffe draws a road with curves: at
+ * each inner point, a circular arc of radius radii[i] that meets both
+ * straight sections at a tangent (a fillet). A corner whose arc wouldn't fit
+ * between its neighbours' stays sharp, as in Giraffe's getArcCorner. The
+ * ends are left as they are.
+ */
+export function roundCorners(line: THREE.Vector2[], radii: number[]) {
+  const result = [line[0].clone()];
+  let used = 0; // how much of the segment behind the last arc took
+  for (let i = 1; i < line.length - 1; i++) {
+    const corner = line[i];
+    const r = radii[i] ?? 0;
+    const toPrev = line[i - 1].clone().sub(corner);
+    const toNext = line[i + 1].clone().sub(corner);
+    const prevLength = toPrev.length();
+    const nextLength = toNext.length();
+    const inner =
+      prevLength > 0 && nextLength > 0
+        ? Math.acos(
+            THREE.MathUtils.clamp(
+              toPrev.dot(toNext) / (prevLength * nextLength),
+              -1,
+              1
+            )
+          )
+        : Math.PI;
+    // from the corner to where the arc meets each straight
+    const tangent = r / Math.tan(inner / 2);
+    if (
+      r <= 0 ||
+      inner < 1e-3 ||
+      Math.PI - inner < 1e-3 ||
+      used + tangent > prevLength ||
+      tangent > nextLength
+    ) {
+      result.push(corner.clone());
+      used = 0;
+      continue;
+    }
+    toPrev.divideScalar(prevLength);
+    toNext.divideScalar(nextLength);
+    const start = corner.clone().addScaledVector(toPrev, tangent);
+    const end = corner.clone().addScaledVector(toNext, tangent);
+    const centre = corner
+      .clone()
+      .addScaledVector(toPrev.clone().add(toNext).normalize(), r / Math.sin(inner / 2));
+    const from = Math.atan2(start.y - centre.y, start.x - centre.x);
+    let sweep = Math.atan2(end.y - centre.y, end.x - centre.x) - from;
+    sweep -= 2 * Math.PI * Math.round(sweep / (2 * Math.PI)); // the short way
+    const steps = Math.max(1, Math.ceil(Math.abs(sweep) / ARC_STEP));
+    for (let k = 0; k <= steps; k++) {
+      const angle = from + (sweep * k) / steps;
+      result.push(
+        new THREE.Vector2(
+          centre.x + r * Math.cos(angle),
+          centre.y + r * Math.sin(angle)
+        )
+      );
+    }
+    used = tangent;
+  }
+  result.push(line[line.length - 1].clone());
+  return result;
 }
 
 // how far back the grid reaches from the start line
