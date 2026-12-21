@@ -5,45 +5,58 @@ import { LAPS, useRace } from "./raceState";
 import { playRouletteStop, playRouletteTick } from "./sfx";
 
 /**
- * Top left: lap and place in a race, and the item held (ItemBox). In a race, the
- * countdown, warnings, a map of the loop, and the results at the finish
- * too. Through the flyover, only how to skip it.
+ * Top left, the item held (ItemBox). In a race, lap and place bottom left,
+ * the countdown, warnings, a map of the loop, and the results at the finish
+ * too. Through the flyover, only how to skip it. The lettering is
+ * outlined (.outlined in App.css).
  */
 export function Hud({ onRestart }: { onRestart: () => void }) {
   const race = useRace();
   if (race.on && race.phase === "intro") {
-    return <div className="hud-hint">Press any key to skip</div>;
+    return <div className="outlined hud-hint">Press any key to skip</div>;
   }
   const finished = race.phase === "finished";
+  const count =
+    race.phase === "countdown" && race.countdown > 0
+      ? String(race.countdown)
+      : race.go
+        ? "Go"
+        : undefined;
 
   return (
     <>
       {/* at the finish, the results take their place */}
       {!finished && (
         <div className="hud-left">
-          {race.on && (
-            <div className="hud-panel">
-              <div>
-                Lap {race.lap}/{LAPS}
-              </div>
-              <div>
-                {/* keyed, so a new place plays its pop again */}
-                <span key={race.place} className="hud-place">
-                  {ordinal(race.place)}
-                </span>{" "}
-                of {race.racers}
-              </div>
-            </div>
-          )}
           <ItemBox />
         </div>
       )}
-      {race.phase === "countdown" && race.countdown > 0 && (
-        <div className="countdown">{race.countdown}</div>
+      {!finished && race.on && (
+        <div className="hud-standing">
+          <div className="outlined hud-lap">
+            Lap {race.lap}/{LAPS}
+          </div>
+          <div className="hud-place-row">
+            {/* keyed, so a new place plays its pop again */}
+            <span
+              key={race.place}
+              className="outlined hud-place"
+              style={{ color: PLACE_COLOURS[race.place - 1] }}
+            >
+              {ordinal(race.place)}
+            </span>
+            <span className="outlined hud-of">of {race.racers}</span>
+          </div>
+        </div>
       )}
-      {race.go && <div className="countdown">Go</div>}
+      {count && (
+        <div className="outlined countdown">
+          {/* keyed, so each number scales in */}
+          <span key={count}>{count}</span>
+        </div>
+      )}
       {race.warning && (
-        <div className="hud-warning" role="alert">
+        <div className="outlined hud-warning" role="alert">
           {race.warning === "wrong-way"
             ? "Wrong way"
             : "Off the track: press R to get back on"}
@@ -153,16 +166,16 @@ function ItemBox() {
         )}
       </div>
       {ready && <span className="item-key">E</span>}
-      {ready && <div className="item-name">{ITEM_NAMES[ready]}</div>}
+      {ready && <div className="outlined item-name">{ITEM_NAMES[ready]}</div>}
     </div>
   );
 }
 
 /**
- * The race's loop from above, in white, with a dot for each sled. The map
- * is fixed with +x right and +z down; it doesn't turn with the player.
- * Dots move by setting their attributes each animation frame, not through
- * React.
+ * The race's loop from above, in white outlined in navy, with a dot for
+ * each sled. The map is fixed with +x right and +z down; it doesn't turn
+ * with the player. Dots move by setting their attributes each animation
+ * frame, not through React.
  */
 function Minimap() {
   const loop = useMinimapLoop();
@@ -196,22 +209,26 @@ function Minimap() {
       viewBox={`${box.x} ${box.z} ${box.size} ${box.size}`}
       aria-hidden
     >
-      <polygon
-        points={loop.map((p) => `${p.x},${p.z}`).join(" ")}
-        fill="none"
-        stroke="white"
-        strokeWidth={3}
-        strokeLinejoin="round"
-        vectorEffect="non-scaling-stroke"
-      />
+      {/* the loop in white over a wider dark line, its outline */}
+      {[MAP_OUTLINE, "white"].map((stroke, i) => (
+        <polygon
+          key={stroke}
+          points={loop.map((p) => `${p.x},${p.z}`).join(" ")}
+          fill="none"
+          stroke={stroke}
+          strokeWidth={i ? 3 : 9}
+          strokeLinejoin="round"
+          vectorEffect="non-scaling-stroke"
+        />
+      ))}
       {dots.map((dot, i) => (
         <circle
           key={i}
           ref={(el) => (circles.current[i] = el)}
           r={dot.player ? r * 1.5 : r}
           fill={dot.color}
-          stroke={dot.player ? "white" : "rgba(0, 0, 0, 0.6)"}
-          strokeWidth={dot.player ? 2 : 1}
+          stroke={dot.player ? "white" : MAP_OUTLINE}
+          strokeWidth={dot.player ? 3 : 2}
           vectorEffect="non-scaling-stroke"
         />
       ))}
@@ -219,9 +236,13 @@ function Minimap() {
   );
 }
 
+// 1st, 2nd and 3rd in gold, silver and bronze; the rest in white
+const PLACE_COLOURS = ["#f2c53d", "#c8d2e0", "#c9824f"];
+
 // the map's margin round the loop, and its dots' radius, as shares of its size
 const MAP_PAD = 0.06;
 const MAP_DOT = 0.025;
+const MAP_OUTLINE = "#141a33"; // the lettering's navy (App.css)
 
 function ordinal(n: number) {
   const tens = n % 100;

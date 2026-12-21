@@ -164,19 +164,23 @@ a:hover {
   color: inherit;
 }
 
+/* a bubble, like the item box */
 .pause-button {
   position: absolute;
   top: 12px;
   right: 12px;
-  width: 40px;
-  height: 40px;
+  box-sizing: border-box;
+  width: 44px;
+  height: 44px;
   padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: 8px;
-  background: rgba(48, 0, 146, 0.85);
+  display: grid;
+  place-items: center;
+  border: 3px solid white;
+  border-radius: 12px;
+  background: var(--hud-fill);
+  box-shadow:
+    0 0 0 2px var(--hud-outline),
+    0 3px 0 2px var(--hud-shadow);
   color: white;
 }
 
@@ -276,8 +280,8 @@ a:hover {
 .hud-reload,
 .hud-status {
   position: absolute;
-  top: 12px;
-  right: 60px;
+  top: 14px;
+  right: 68px;
   height: 40px;
   display: flex;
   align-items: center;
@@ -305,47 +309,83 @@ a:hover {
   font-weight: 600;
 }
 
-/* lap and place, and the boost meter, top left */
+/* The HUD: white lettering in Nunito Black (public/fonts, SIL Open Font
+   License), a rounded sans, with a thick navy outline and a hard shadow
+   under it, so it reads over snow and sky alike. The outline is a stroke
+   painted under the fill, an eighth of an em wide, so half of it shows */
+@font-face {
+  font-family: Nunito;
+  src: url("/fonts/Nunito-Variable.ttf") format("truetype");
+  font-weight: 200 1000;
+  font-display: block;
+}
+
+:root {
+  --hud-outline: #141a33;
+  --hud-shadow: rgba(20, 26, 51, 0.45);
+  --hud-fill: rgba(20, 26, 51, 0.5);
+}
+
+.outlined {
+  font-family: Nunito, system-ui, sans-serif;
+  font-size: 16px;
+  font-weight: 900;
+  line-height: 1;
+  color: white;
+  white-space: nowrap;
+  paint-order: stroke fill;
+  -webkit-text-stroke: max(4px, 0.12em) var(--hud-outline);
+  text-shadow: 0 max(2px, 0.04em) 0 var(--hud-shadow);
+  pointer-events: none;
+}
+
+/* the item, top left */
 .hud-left {
   position: absolute;
   top: 12px;
   left: 12px;
+}
+
+/* lap and place, bottom left, the place big and in gold, silver or bronze
+   for the top three (Hud.tsx) */
+.hud-standing {
+  position: absolute;
+  left: 16px;
+  bottom: 12px;
+}
+
+.hud-lap,
+.hud-of {
+  font-size: 26px;
+}
+
+.hud-place-row {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
+  align-items: baseline;
+  gap: 10px;
 }
 
-.hud-panel {
-  padding: 8px 14px;
-  border-radius: 8px;
-  background: rgba(48, 0, 146, 0.85);
-  color: white;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.5;
-  font-variant-numeric: tabular-nums;
-}
-
-/* The item box: a pixel frame with the item's icon, its key on the corner
-   and its name underneath; faded and empty with no item. The frame and the
-   icons are drawn at 3 screen pixels to the art pixel: frame.png is a
-   12px 9-slice with 3px corners, and the icons are 20px */
+/* The item box: a bubble with the item's pixel-art icon (public/icons, 20px
+   shown at 3x), its key on the corner and its name underneath; faded and
+   empty with no item */
 .item {
   position: relative;
-  width: 78px;
+  width: 72px;
 }
 
 .item-box {
   box-sizing: border-box;
-  width: 78px;
-  height: 78px;
+  width: 72px;
+  height: 72px;
   display: grid;
   place-items: center;
   overflow: hidden;
-  border: 9px solid transparent;
-  border-image: url("/icons/frame.png") 3 fill / 9px stretch;
-  image-rendering: pixelated;
+  border: 4px solid white;
+  border-radius: 18px;
+  background: var(--hud-fill);
+  box-shadow:
+    0 0 0 2px var(--hud-outline),
+    0 4px 0 2px var(--hud-shadow);
 }
 
 .item-box-empty {
@@ -355,6 +395,7 @@ a:hover {
 .item-box img {
   width: 60px;
   height: 60px;
+  image-rendering: pixelated;
 }
 
 /* each icon of the roulette drops in from above */
@@ -379,49 +420,46 @@ a:hover {
   }
 }
 
+/* a key cap */
 .item-key {
   position: absolute;
-  top: 58px;
-  right: -8px;
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
+  top: 50px;
+  right: -10px;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
   background: white;
-  color: #141a33;
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 22px;
+  box-shadow: 0 0 0 2px var(--hud-outline);
+  color: var(--hud-outline);
+  font-family: Nunito, system-ui, sans-serif;
+  font-size: 16px;
+  font-weight: 900;
+  line-height: 26px;
   text-align: center;
 }
 
 .item-name {
-  margin-top: 6px;
-  color: white;
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  /* an outline, so it reads over snow */
-  text-shadow:
-    -1px -1px 0 #141a33,
-    1px -1px 0 #141a33,
-    -1px 1px 0 #141a33,
-    1px 1px 0 #141a33;
+  margin-top: 10px;
 }
 
+/* each number, and Go, scales in big */
 .countdown {
   position: absolute;
   top: 30%;
   left: 50%;
   transform: translate(-50%, -50%);
-  min-width: 1.4em;
-  padding: 4px 24px;
-  border-radius: 12px;
-  background: rgba(48, 0, 146, 0.85);
-  color: white;
-  font-size: 48px;
-  font-weight: 600;
-  text-align: center;
-  pointer-events: none;
+  font-size: 140px;
+}
+
+.countdown span {
+  display: inline-block;
+  animation: count-in 0.25s ease-out;
+}
+
+@keyframes count-in {
+  from {
+    transform: scale(2);
+  }
 }
 
 /* the finish: top left, in place of lap, place and item, so the sled
@@ -432,18 +470,14 @@ a:hover {
   left: 12px;
 }
 
+/* in candy red */
 .hud-warning {
   position: absolute;
   top: 18%;
   left: 50%;
   transform: translateX(-50%);
-  padding: 8px 16px;
-  border-radius: 8px;
-  background: rgba(48, 0, 146, 0.85);
-  color: white;
-  font-size: 18px;
-  font-weight: 600;
-  white-space: nowrap;
+  color: #ed4a52;
+  font-size: 30px;
 }
 
 /* the loop from above, bottom right */
@@ -451,11 +485,8 @@ a:hover {
   position: absolute;
   right: 12px;
   bottom: 12px;
-  width: 160px;
-  height: 160px;
-  padding: 8px;
-  border-radius: 8px;
-  background: rgba(48, 0, 146, 0.6);
+  width: 176px;
+  height: 176px;
 }
 
 /* everyone's place and time; yours in bold, still racing as a dash */
@@ -488,11 +519,11 @@ a:hover {
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6);
 }
 
-/* a new place: shown bigger for a moment */
-/* growing from its right edge, into the padding, not over "of" */
+/* a new place: shown bigger for a moment, growing up from its foot */
 .hud-place {
   display: inline-block;
-  transform-origin: right center;
+  font-size: 72px;
+  transform-origin: center bottom;
   animation: place-pop 0.3s ease-out;
 }
 
@@ -508,10 +539,5 @@ a:hover {
   bottom: 24px;
   left: 50%;
   transform: translateX(-50%);
-  padding: 6px 12px;
-  border-radius: 8px;
-  background: rgba(48, 0, 146, 0.6);
-  color: white;
-  font-size: 13px;
-  pointer-events: none;
+  font-size: 18px;
 }
