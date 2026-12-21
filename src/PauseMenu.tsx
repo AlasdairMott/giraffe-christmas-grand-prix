@@ -75,9 +75,9 @@ export function PauseMenu({
               close by. You hold one at a time, and the other sleds use them
               too. The red pads on the straights boost you, and so does
               following close behind another sled until the wind streaks
-              fill. Hop while steering and hold to drift: let go once the
-              sparks turn blue for a boost. Off the road and in the sea you
-              go slower.
+              fill. Hold Space while steering to drift: the sparks go from
+              gold to blue, and letting go then boosts you. Off the road and
+              in the sea you go slower.
             </p>
           ) : (
             <p>

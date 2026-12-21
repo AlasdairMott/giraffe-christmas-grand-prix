@@ -6,12 +6,12 @@ import * as THREE from "three";
 // shrinks to nothing.
 
 export const MAX_PUFFS = 900; // 8 sleds at ~110 each through snow at boost speed
-export const MAX_SPARKS = 200; // 8 sleds at ~25 each
+export const MAX_SPARKS = 300; // 8 sleds at ~35 each
 const PER_METRE = 8; // puffs thrown per metre driven through snow
 const LIFE = [0.45, 0.8]; // seconds
 const SIZE = [0.08, 0.18]; // metres, radius at the start
-const SPARK_LIFE = [0.15, 0.3];
-const SPARK_SIZE = [0.025, 0.05];
+const SPARK_LIFE = [0.2, 0.35];
+const SPARK_SIZE = [0.08, 0.14];
 const GRAVITY = 5; // m/s²: less than a stone's, as snow drifts
 const DRAG = 2; // per second, of their speed
 

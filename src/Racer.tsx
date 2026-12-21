@@ -40,6 +40,8 @@ export type RacerFrame = {
   heading: THREE.Vector3; // on the ground plane, unit length
   jumped: boolean; // left the ground this frame
   boosting: boolean;
+  drift: number; // the way it's drifting (1 left, -1 right), or 0
+  driftReady: boolean; // drifting, and letting go now would boost
   speed: number; // m/s, on the ground plane
   dt: number;
 };
@@ -206,14 +208,16 @@ export function Racer({
     let wanted = input(body, dt);
     const was = body.linvel();
     const speedWas = Math.hypot(was.x, was.z);
+    let justReady = false; // the drift's boost became ready this frame
     if (kit.spin > 0) {
       kit.spin = Math.max(0, kit.spin - dt);
       drift.current = undefined;
       wanted = { ...IDLE, spin: SPIN_RATE };
     } else {
-      // Drifting: a jump while steering hops into a drift that way. While
-      // jump is held it turns harder that way, steering only changing how
-      // much; let go after DRIFT_CHARGE on the ground, it's a boost.
+      // Drifting: holding jump while steering drifts that way, whichever
+      // came first. While it's held the sled turns harder that way,
+      // steering only changing how much. After DRIFT_CHARGE on the ground
+      // the boost is ready, and letting go then gives it.
       let d = drift.current;
       if (d && (!wanted.drift || speedWas < DRIFT_MIN_SPEED)) {
         if (d.time >= DRIFT_CHARGE) {
@@ -223,15 +227,17 @@ export function Racer({
       }
       if (
         !d &&
-        wanted.jump &&
-        ground &&
+        wanted.drift &&
         Math.abs(wanted.steer) > DRIFT_STEER &&
         speedWas >= DRIFT_MIN_SPEED
       ) {
         d = drift.current = { way: Math.sign(wanted.steer), time: 0 };
       }
       if (d) {
-        if (grounded.current) d.time += dt;
+        if (grounded.current) {
+          justReady = d.time < DRIFT_CHARGE && d.time + dt >= DRIFT_CHARGE;
+          d.time += dt;
+        }
         const into = d.way * wanted.steer; // -1 out of the drift .. 1 into it
         wanted = {
           ...wanted,
@@ -280,6 +286,7 @@ export function Racer({
       throttle: wanted.throttle,
       surface: under.surface,
       grounded: grounded.current,
+      drifting: drift.current !== undefined,
     });
     if (grounded.current && SNOW.has(under.surface)) {
       sprayOwed.current = spray(
@@ -317,16 +324,19 @@ export function Racer({
       lean.current.rotation.z += (targetLean - lean.current.rotation.z) * settle;
       lean.current.rotation.y += (targetYaw - lean.current.rotation.y) * settle;
     }
-    // sparks off the runners while drifting: blue once letting go would boost
+    // Sparks off the runners while drifting: gold while it charges, then
+    // a burst and a stream of blue once letting go would boost
     const d = drift.current;
+    const driftReady = d !== undefined && d.time >= DRIFT_CHARGE;
     if (d && grounded.current) {
-      const ready = d.time >= DRIFT_CHARGE;
       sparksOwed.current = sparks(
         position,
         heading.clone().applyAxisAngle(UP, lean.current?.rotation.y ?? 0),
         velocity,
-        sparksOwed.current + dt * (ready ? SPARK_RATE : SPARK_RATE / 3),
-        ready ? SPARK_READY : SPARK_CHARGING
+        sparksOwed.current +
+          dt * (driftReady ? SPARK_RATE : SPARK_RATE / 2) +
+          (justReady ? SPARK_BURST : 0),
+        driftReady ? SPARK_READY : SPARK_CHARGING
       );
     }
     // The giraffe leans further, on a damped spring, so it lags and
@@ -351,6 +361,8 @@ export function Racer({
       heading,
       jumped: jump,
       boosting,
+      drift: d?.way ?? 0,
+      driftReady,
       speed,
       dt,
     });
@@ -465,16 +477,18 @@ const SPIN_RATE = (2 * Math.PI) / SPIN_TIME;
 const UP = new THREE.Vector3(0, 1, 0);
 
 // Drifting. Turn rates are shares of full steering's.
-const DRIFT_STEER = 0.3; // steering at least this much when jumping starts one
-const DRIFT_MIN_SPEED = 8; // m/s; slower, a drift ends
+const DRIFT_STEER = 0.3; // steering at least this much starts one
+const DRIFT_MIN_SPEED = 6; // m/s; slower, a drift ends
 const DRIFT_TURN = 1.3; // steering neither way...
 const DRIFT_TURN_RANGE = 0.4; // ...plus or minus this, steering into or out of it
 const DRIFT_CHARGE = 1; // seconds on the ground before letting go boosts
 const DRIFT_BOOST = 0.8; // seconds of boost
-const DRIFT_YAW = 0.35; // rad (~20°) the sled is drawn turned into the drift
-const SPARK_RATE = 45; // a second, once ready; a third as many before
+const DRIFT_YAW = 0.45; // rad (~26°) the sled is drawn turned into the drift
+const SPARK_RATE = 80; // a second once ready; half as many before
+const SPARK_BURST = 20; // as it becomes ready
 const SPARK_READY = new THREE.Color("#4fa8ff"); // the boost flame's blue
-const SPARK_CHARGING = new THREE.Color("#ffffff");
+// gold, as white sparks are lost against the snow
+const SPARK_CHARGING = new THREE.Color("#ffc23a");
 
 // The ground, jump timing and the collider. Metres unless noted.
 const STEP_UP = 0.5; // ground up to this far above the runners is driven onto

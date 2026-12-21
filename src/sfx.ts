@@ -142,6 +142,14 @@ export function playHit(strength: number, kind: "wall" | "sled") {
   }
 }
 
+/** A drift's boost ready to let go: two quick notes, up. */
+export function playDriftReady() {
+  const ctx = context();
+  const t = ctx.currentTime;
+  tone(ctx, t, "sine", 1320, 1320, 0.15, 0.003, 0.08);
+  tone(ctx, t + 0.07, "sine", 1760, 1760, 0.15, 0.003, 0.14);
+}
+
 /** Using an item with none: a dull click, falling. */
 export function playEmpty() {
   const ctx = context();
@@ -372,12 +380,15 @@ const RUNNER_LEVEL = 0.4; // at top speed
 const ENGINE_LEVEL = 0.2; // at full throttle
 const ENGINE_IDLE = 0.35; // share of ENGINE_LEVEL with no throttle
 const SLED_TOP_SPEED = 24; // m/s; the same as MAX_SPEED in driving.ts
+const SCRAPE_LEVEL = 0.3; // drifting at top speed
+const SCRAPE_PITCH = 2600; // Hz
 
 export type SledState = {
   speed: number; // m/s on the ground plane
   throttle: number; // -1 to 1
   surface: GroundSurface;
   grounded: boolean;
+  drifting: boolean;
 };
 
 /**
@@ -385,12 +396,14 @@ export type SledState = {
  * band-pass, louder and higher the faster it goes, its band set by what
  * it's on) over an engine (a sawtooth through a low-pass, its pitch rising
  * with speed, opening up with throttle). The runners go quiet in the air.
+ * Drifting, they scrape too: the same noise through a narrow band, higher.
  * Connect `output` to where it should play from.
  */
 export class SledSound {
   readonly output: GainNode;
   private runners: BiquadFilterNode;
   private runnersGain: GainNode;
+  private scrapeGain: GainNode;
   private engine: OscillatorNode;
   private engineFilter: BiquadFilterNode;
   private engineGain: GainNode;
@@ -409,6 +422,13 @@ export class SledSound {
     this.runnersGain = ctx.createGain();
     this.runnersGain.gain.value = 0;
     this.noise.connect(this.runners).connect(this.runnersGain).connect(this.output);
+    const scrape = ctx.createBiquadFilter();
+    scrape.type = "bandpass";
+    scrape.frequency.value = SCRAPE_PITCH;
+    scrape.Q.value = 4;
+    this.scrapeGain = ctx.createGain();
+    this.scrapeGain.gain.value = 0;
+    this.noise.connect(scrape).connect(this.scrapeGain).connect(this.output);
 
     this.engine = ctx.createOscillator();
     this.engine.type = "sawtooth";
@@ -424,7 +444,7 @@ export class SledSound {
   }
 
   /** Call every frame. */
-  update({ speed, throttle, surface, grounded }: SledState) {
+  update({ speed, throttle, surface, grounded, drifting }: SledState) {
     const ctx = context();
     const t = ctx.currentTime;
     const share = Math.min(speed / SLED_TOP_SPEED, 1.5);
@@ -436,6 +456,11 @@ export class SledSound {
     );
     this.runners.frequency.setTargetAtTime(
       RUNNER_PITCH[surface] * (0.5 + 0.5 * share),
+      t,
+      glide
+    );
+    this.scrapeGain.gain.setTargetAtTime(
+      grounded && drifting ? SCRAPE_LEVEL * Math.min(share, 1) : 0,
       t,
       glide
     );

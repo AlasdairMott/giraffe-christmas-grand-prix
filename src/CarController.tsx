@@ -23,6 +23,7 @@ import type { Autopilot } from "./Race";
 import { Racer, RacerFrame } from "./Racer";
 import {
   listener,
+  playDriftReady,
   playEmpty,
   playHit,
   playJump,
@@ -67,6 +68,8 @@ export function CarController({
   const lastHit = useRef(0); // performance.now() of the last hit sound
   // how far round the sled the finish camera has swung, radians
   const swing = useRef(0);
+  const driftSwing = useRef(0); // and how far out of a drift, radians
+  const wasReady = useRef(false); // a drift's boost, last frame
   // the camera's position relative to the sled
   const offset = useRef(new THREE.Vector3());
 
@@ -195,8 +198,23 @@ export function CarController({
 
   // follow from behind using heading only, so the camera doesn't roll
   // or pitch when the sled tips over a ramp
-  const follow = ({ position, heading, jumped, boosting, speed, dt }: RacerFrame) => {
+  const follow = ({
+    position,
+    heading,
+    jumped,
+    boosting,
+    drift,
+    driftReady,
+    speed,
+    dt,
+  }: RacerFrame) => {
     if (jumped) playJump();
+    if (driftReady && !wasReady.current) playDriftReady();
+    wasReady.current = driftReady;
+    // drifting, swing out to the outside of the turn to show the slide
+    driftSwing.current +=
+      (drift * DRIFT_SWING - driftSwing.current) *
+      (1 - Math.exp(-DRIFT_SWING_RATE * dt));
     setBoostSound(boosting, speed);
     // moved further than driving could: a respawn. Cut to it rather than
     // flying the camera there through the buildings.
@@ -214,7 +232,7 @@ export function CarController({
       swing.current = finished ? swing.current + FINISH_SWING * dt : 0;
       const goal = heading
         .clone()
-        .applyAxisAngle(UP, swing.current)
+        .applyAxisAngle(UP, swing.current + driftSwing.current)
         .multiplyScalar(finished ? -FINISH_DISTANCE : -5)
         .setY(finished ? FINISH_HEIGHT : 2);
       if (finished) {
@@ -284,6 +302,11 @@ const FOV = 50;
 const SPEED_FOV = 6; // per MAX_SPEED
 const BOOST_FOV = 12;
 const FOV_RATE = 4;
+
+// Drifting: the camera swings this far (rad, ~14°) to the outside of the
+// turn, at this rate per second
+const DRIFT_SWING = 0.25;
+const DRIFT_SWING_RATE = 3;
 
 // After the finish: further out and higher, swinging round the sled once
 // every ~18s, and following more loosely
