@@ -515,9 +515,9 @@ const SPEED_FOV = 6; // per MAX_SPEED
 const BOOST_FOV = 12;
 const FOV_RATE = 4;
 
-// Drifting: the camera swings this far (rad, ~14°) to the outside of the
+// Drifting: the camera swings this far (rad, ~10°) to the outside of the
 // turn, at this rate per second
-const DRIFT_SWING = 0.25;
+const DRIFT_SWING = 0.18;
 const DRIFT_SWING_RATE = 3;
 
 // After the finish: further out and higher, swinging round the sled once

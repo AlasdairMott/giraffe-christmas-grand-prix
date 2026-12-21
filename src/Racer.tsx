@@ -109,6 +109,9 @@ export function Racer({
   // a drift: which way it turns (1 left, -1 right), and how long it's been
   // on the ground
   const drift = useRef<{ way: number; time: number }>();
+  // how far the steering has gone over to a drift's, 0 to 1, and which way
+  // that drift turns; it eases back after the drift ends (see DRIFT_IN)
+  const driftIn = useRef({ share: 0, way: 0 });
   const streaks = useMemo(makeStreaks, []);
   useEffect(
     () => () => {
@@ -170,6 +173,7 @@ export function Racer({
       if (flying) {
         input(body, dt); // so presses made in the air are used up, not saved
         drift.current = undefined;
+        driftIn.current.share = 0;
         grounded.current = false;
         kit.draft = 0;
         body.setTranslation(flying.position, true);
@@ -284,6 +288,7 @@ export function Racer({
     if (kit.spin > 0) {
       kit.spin = Math.max(0, kit.spin - dt);
       drift.current = undefined;
+      driftIn.current.share = 0;
       wanted = { ...IDLE, spin: SPIN_RATE };
     } else {
       // Drifting: holding jump while steering drifts that way, whichever
@@ -305,15 +310,26 @@ export function Racer({
       ) {
         d = drift.current = { way: Math.sign(wanted.steer), time: 0 };
       }
-      if (d) {
-        if (grounded.current) {
-          justReady = d.time < DRIFT_CHARGE && d.time + dt >= DRIFT_CHARGE;
-          d.time += dt;
-        }
-        const into = d.way * wanted.steer; // -1 out of the drift .. 1 into it
+      if (d && grounded.current) {
+        justReady = d.time < DRIFT_CHARGE && d.time + dt >= DRIFT_CHARGE;
+        d.time += dt;
+      }
+      // The steering goes over to the drift's in DRIFT_IN, from wherever
+      // it was, and back in DRIFT_OUT once the drift ends
+      const over = driftIn.current;
+      if (d) over.way = d.way;
+      over.share = d
+        ? Math.min(1, over.share + dt / DRIFT_IN)
+        : Math.max(0, over.share - dt / DRIFT_OUT);
+      if (over.share > 0) {
+        const into = over.way * wanted.steer; // -1 out of the drift .. 1 into it
         wanted = {
           ...wanted,
-          steer: d.way * (DRIFT_TURN + DRIFT_TURN_RANGE * into),
+          steer: THREE.MathUtils.lerp(
+            wanted.steer,
+            over.way * (DRIFT_TURN + DRIFT_TURN_RANGE * into),
+            over.share
+          ),
         };
       }
 
@@ -390,7 +406,7 @@ export function Racer({
     const targetLean = -MAX_LEAN * Math.tanh(sideways / LEAN_FULL_ACCEL);
     // Drifting, the sled is drawn turned further into the turn than it's
     // going, so it looks to slide
-    const targetYaw = drift.current ? drift.current.way * DRIFT_YAW : 0;
+    const targetYaw = driftIn.current.way * DRIFT_YAW * driftIn.current.share;
     if (lean.current) {
       const settle = 1 - Math.exp(-LEAN_RESPONSE * dt);
       lean.current.rotation.z += (targetLean - lean.current.rotation.z) * settle;
@@ -555,11 +571,13 @@ const UP = new THREE.Vector3(0, 1, 0);
 // Drifting. Turn rates are shares of full steering's.
 const DRIFT_STEER = 0.3; // steering at least this much starts one
 const DRIFT_MIN_SPEED = 6; // m/s; slower, a drift ends
-const DRIFT_TURN = 1.3; // steering neither way...
-const DRIFT_TURN_RANGE = 0.4; // ...plus or minus this, steering into or out of it
+const DRIFT_TURN = 1.1; // steering neither way...
+const DRIFT_TURN_RANGE = 0.3; // ...plus or minus this, steering into or out of it
+const DRIFT_IN = 0.3; // seconds for the steering to go over to a drift's...
+const DRIFT_OUT = 0.2; // ...and back after
 const DRIFT_CHARGE = 1; // seconds on the ground before letting go boosts
 const DRIFT_BOOST = 0.8; // seconds of boost
-const DRIFT_YAW = 0.45; // rad (~26°) the sled is drawn turned into the drift
+const DRIFT_YAW = 0.35; // rad (~20°) the sled is drawn turned into the drift
 const SPARK_RATE = 80; // a second once ready; half as many before
 const SPARK_BURST = 20; // as it becomes ready
 const SPARK_READY = new THREE.Color("#4fa8ff"); // the boost flame's blue
