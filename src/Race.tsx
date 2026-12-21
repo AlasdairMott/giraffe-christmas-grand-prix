@@ -31,7 +31,7 @@ import {
   placeAt,
 } from "./driving";
 import { Racer } from "./Racer";
-import { findPads, Pad, setPads } from "./boostPads";
+import { findPads, Pad, padLine, setPads } from "./boostPads";
 import {
   around,
   clearItems,
@@ -66,7 +66,8 @@ const PAINT = [
 ];
 
 // Opponents steer by pure pursuit: aim at a point on the road ahead, further
-// ahead the faster they go, and turn towards it.
+// ahead the faster they go, and turn towards it. They go over the boost
+// pads (see padLine).
 const LOOK_AHEAD = 5; // metres...
 const LOOK_AHEAD_TIME = 0.35; // ...plus this many seconds at the current speed
 const STEER_GAIN = 2.5; // full lock when the target is ~23° off the nose
@@ -506,8 +507,14 @@ export function Race({
     }
 
     const lookAhead = LOOK_AHEAD + speed * LOOK_AHEAD_TIME;
+    // its lane, drifting across it, and over onto a boost pad ahead
     const right = THREE.MathUtils.clamp(
-      o.lane + o.weave * Math.sin(c.time * WEAVE_RATE + o.seed),
+      padLine(
+        loop,
+        s + lookAhead,
+        o.lane + o.weave * Math.sin(c.time * WEAVE_RATE + o.seed),
+        lookAhead
+      ),
       -edge,
       edge
     );

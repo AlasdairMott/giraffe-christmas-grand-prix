@@ -644,7 +644,7 @@ function awayFrom(p: THREE.Vector3, from: THREE.Vector3) {
   return away.normalize();
 }
 
-// Lean (visual only). Full lock at 24 m/s is about 58 m/s² sideways.
+// Lean (visual only). Full lock at 24 m/s is about 38 m/s² sideways.
 const MAX_LEAN = 0.4; // rad, ~23°
 const LEAN_FULL_ACCEL = 40; // m/s² sideways for ~76% of MAX_LEAN
 const LEAN_RESPONSE = 8; // how quickly the sled settles into its lean

@@ -9,12 +9,23 @@ import type { Placement } from "./layout";
 export const MAX_SPEED = 24; // ~86 km/h
 export const BOOST_SPEED = 36; // holding shift
 const REVERSE_SPEED = 6;
-const ACCEL = 16; // m/s² towards the target speed: 0 to MAX_SPEED in 1.5s
-const BOOST_ACCEL = 24;
+// Speeding up: ACCEL from a standstill, falling in a straight line to
+// ACCEL_TOP at the speed it's heading for. So speed eases in exponentially
+// (dv/dt = 12 - 7v/24): half of MAX_SPEED after 1.2s, all of it after 3s.
+const ACCEL = 12; // m/s²
+const ACCEL_TOP = 5;
+const BOOST_ACCEL = 24; // flat, so a boost kicks
+// Slowing to a lower target while still going forwards: a boost running
+// out, an opponent easing off for a bend
+const EASE_OFF = 16;
 const BRAKE = 36; // m/s² when pressing against the direction of travel
 const COAST_DRAG = 0.6; // decay rate with no throttle: speed × e^(-0.6t), ~45% lost per second
 const GRIP = 8; // how fast sideways sliding dies away; lower drifts more
-const TURN_RATE = 2.4; // rad/s at full steer
+// Turning at full steer: TURN_RATE up to FULL_STEER_SPEED, falling in a
+// straight line to TURN_RATE_TOP at MAX_SPEED and above. Full lock at top
+// speed is a ~15m radius rather than 10m; drifting turns tighter.
+const TURN_RATE = 2.4; // rad/s, ~140°/s
+const TURN_RATE_TOP = 1.6; // ~90°/s
 const FULL_STEER_SPEED = 3; // below this speed, steering is scaled down...
 const MIN_STEER = 0.35; // ...to this fraction, so you can still turn from a stop
 const AIR_STEER = 0.5; // fraction of turn rate while airborne
@@ -112,7 +123,14 @@ export function driveSled(
           : REVERSE_SPEED * input.throttle);
       const braking =
         Math.sign(target) !== Math.sign(along) && Math.abs(along) > 0.1;
-      const rate = braking ? BRAKE : input.boost ? BOOST_ACCEL : ACCEL;
+      const easing = !braking && Math.abs(along) > Math.abs(target);
+      const rate = braking
+        ? BRAKE
+        : easing
+          ? EASE_OFF
+          : input.boost
+            ? BOOST_ACCEL
+            : THREE.MathUtils.lerp(ACCEL, ACCEL_TOP, Math.abs(along / target));
       along = moveTowards(along, target, rate * dt);
     } else {
       along *= Math.exp((-COAST_DRAG / grip) * dt);
@@ -130,11 +148,20 @@ export function driveSled(
   }
 
   // steering: reversing flips it, like backing up a car
+  const turnRate = THREE.MathUtils.lerp(
+    TURN_RATE,
+    TURN_RATE_TOP,
+    THREE.MathUtils.clamp(
+      (Math.abs(along) - FULL_STEER_SPEED) / (MAX_SPEED - FULL_STEER_SPEED),
+      0,
+      1
+    )
+  );
   const steerScale =
     THREE.MathUtils.clamp(Math.abs(along) / FULL_STEER_SPEED, MIN_STEER, 1) *
     (along < -0.5 ? -1 : 1) *
     (ground ? 1 : AIR_STEER);
-  const yawRate = input.spin ?? input.steer * TURN_RATE * steerScale;
+  const yawRate = input.spin ?? input.steer * turnRate * steerScale;
 
   // sledUp × up is the axis that turns the sled onto the slope, scaled by
   // sin(angle between them)

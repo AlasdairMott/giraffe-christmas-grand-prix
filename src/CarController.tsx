@@ -97,6 +97,7 @@ export function CarController({
   const lastPhase = useRef<RaceView["phase"]>();
   const held = useRef(0);
   const stall = useRef(0);
+  const steer = useRef(0); // eased from the keys (see STEER_IN)
   // camera shake: trauma, 0 to 1, and the time the shake's noise is at
   const trauma = useRef(0);
   const shakeTime = useRef(0);
@@ -215,6 +216,7 @@ export function CarController({
     // throttle's been held through it
     if (on && onGrid(phase)) {
       held.current = phase === "countdown" && keys.forward ? held.current + dt : 0;
+      steer.current = 0;
       return IDLE;
     }
     // Go: a rocket start if the throttle went down within ROCKET_WINDOW of
@@ -234,10 +236,23 @@ export function CarController({
       return autopilot.current(body, dt);
     }
     if (use && !sled.kit.item) playEmpty();
+    // The keys are on or off, so the steering eases: out from straight at
+    // STEER_IN, back to it at STEER_OUT, letting go or on the way across
+    // to the other side
+    const wanted = (keys.left ? 1 : 0) - (keys.right ? 1 : 0);
+    const s = steer.current;
+    const out = s === 0 || s * wanted > 0;
+    steer.current =
+      s +
+      THREE.MathUtils.clamp(
+        (out ? wanted : 0) - s,
+        -dt / (out ? STEER_IN : STEER_OUT),
+        dt / (out ? STEER_IN : STEER_OUT)
+      );
     return {
       throttle:
         stall.current > 0 ? 0 : (keys.forward ? 1 : 0) - (keys.back ? 1 : 0),
-      steer: (keys.left ? 1 : 0) - (keys.right ? 1 : 0),
+      steer: steer.current,
       boost: false, // Racer boosts from the sled's items
       jump,
       drift: keys.jump,
@@ -528,6 +543,12 @@ const HIT_GAP = 120;
 // STALL_TIME.
 const ROCKET_WINDOW = 0.5;
 const STALL_TIME = 0.5;
+
+// Steering from the keys: seconds from straight to full lock, and from
+// full lock back to straight. A 0.1s tap at top speed turns ~2° rather
+// than ~13°.
+const STEER_IN = 0.25;
+const STEER_OUT = 0.1;
 
 // Camera shake. Trauma added by a hit at HIT_FULL, by being spun out, and
 // by landing at LAND_MIN + LAND_RANGE m/s or faster; less for a softer
