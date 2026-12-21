@@ -1,8 +1,11 @@
 import * as THREE from "three";
+import type { GroundSurface } from "./ground";
 
 // Sound effects, played with the Web Audio API on the same context as the
 // music (three.js keeps one). All but the present are made here from
-// oscillators and noise; the present is the bell recording.
+// oscillators and noise; the present is the bell recording. The music and
+// the effects for the player alone play as they are; each sled's own
+// sound is placed on it in the world (SledSound).
 //
 // The context starts suspended until the page has had a click or key press;
 // the Start button is one. Sounds asked for before then are silent.
@@ -14,6 +17,7 @@ const BELL_GAIN = 6;
 const BOOST_RUSH = 0.5; // the swell as a boost starts...
 const BOOST_LEVEL = 0.22; // ...settling to this while it lasts
 const BOOST_TOP_SPEED = 36; // m/s, where the wind's pitch stops rising
+const MUSIC_LEVEL = 0.3; // about -10dB, under the effects
 
 let output: GainNode | undefined;
 function context() {
@@ -264,5 +268,139 @@ export function setBoostSound(on: boolean, speed = 0) {
     gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
     sources.forEach((source) => source.stop(t + 0.3));
     boost = undefined;
+  }
+}
+
+/** Loops the music until the returned function is called. */
+export function playMusic(buffer: AudioBuffer) {
+  const ctx = context();
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  source.loop = true;
+  const gain = ctx.createGain();
+  gain.gain.value = MUSIC_LEVEL;
+  source.connect(gain).connect(ctx.destination);
+  source.start();
+  return () => {
+    const t = ctx.currentTime;
+    gain.gain.setTargetAtTime(0, t, 0.1);
+    source.stop(t + 0.5);
+  };
+}
+
+/** The countdown: a short low beep for 3, 2 and 1, a long high one for Go. */
+export function playCountdown(go: boolean) {
+  const ctx = context();
+  const t = ctx.currentTime;
+  const f = go ? 1047 : 523; // C6, C5
+  tone(ctx, t, "square", f, f, 0.12, 0.005, go ? 0.7 : 0.2);
+}
+
+/**
+ * Hears the sleds' sounds from the camera; CarController puts it on its
+ * camera. Made with the context, which stays silent until the Start button.
+ */
+export const listener = new THREE.AudioListener();
+
+// Runners: the band of noise they make on each surface, Hz at top speed.
+// A scrape on the road, a lower crunch through snow, a wash through water.
+const RUNNER_PITCH: Record<GroundSurface, number> = {
+  road: 2400,
+  ramp: 2400,
+  building: 2400,
+  terrain: 900,
+  floor: 900,
+  water: 450,
+};
+const RUNNER_LEVEL = 0.4; // at top speed
+const ENGINE_LEVEL = 0.2; // at full throttle
+const ENGINE_IDLE = 0.35; // share of ENGINE_LEVEL with no throttle
+const SLED_TOP_SPEED = 24; // m/s; the same as MAX_SPEED in driving.ts
+
+export type SledState = {
+  speed: number; // m/s on the ground plane
+  throttle: number; // -1 to 1
+  surface: GroundSurface;
+  grounded: boolean;
+};
+
+/**
+ * One sled's sound: runners on the ground (looping noise through a
+ * band-pass, louder and higher the faster it goes, its band set by what
+ * it's on) over an engine (a sawtooth through a low-pass, its pitch rising
+ * with speed, opening up with throttle). The runners go quiet in the air.
+ * Connect `output` to where it should play from.
+ */
+export class SledSound {
+  readonly output: GainNode;
+  private runners: BiquadFilterNode;
+  private runnersGain: GainNode;
+  private engine: OscillatorNode;
+  private engineFilter: BiquadFilterNode;
+  private engineGain: GainNode;
+  private noise: AudioBufferSourceNode;
+
+  constructor() {
+    const ctx = context();
+    this.output = ctx.createGain();
+
+    this.noise = ctx.createBufferSource();
+    this.noise.buffer = noiseBuffer(ctx);
+    this.noise.loop = true;
+    this.runners = ctx.createBiquadFilter();
+    this.runners.type = "bandpass";
+    this.runners.Q.value = 0.8;
+    this.runnersGain = ctx.createGain();
+    this.runnersGain.gain.value = 0;
+    this.noise.connect(this.runners).connect(this.runnersGain).connect(this.output);
+
+    this.engine = ctx.createOscillator();
+    this.engine.type = "sawtooth";
+    this.engineFilter = ctx.createBiquadFilter();
+    this.engineFilter.type = "lowpass";
+    this.engineGain = ctx.createGain();
+    this.engineGain.gain.value = 0;
+    this.engine.connect(this.engineFilter).connect(this.engineGain).connect(this.output);
+
+    // each starts at a different point in the noise, so sleds don't phase
+    this.noise.start(ctx.currentTime, Math.random() * 2);
+    this.engine.start();
+  }
+
+  /** Call every frame. */
+  update({ speed, throttle, surface, grounded }: SledState) {
+    const ctx = context();
+    const t = ctx.currentTime;
+    const share = Math.min(speed / SLED_TOP_SPEED, 1.5);
+    const glide = 0.04; // s, so changes don't click
+    this.runnersGain.gain.setTargetAtTime(
+      grounded ? RUNNER_LEVEL * share : 0,
+      t,
+      glide
+    );
+    this.runners.frequency.setTargetAtTime(
+      RUNNER_PITCH[surface] * (0.5 + 0.5 * share),
+      t,
+      glide
+    );
+    const push = Math.max(0, throttle);
+    this.engine.frequency.setTargetAtTime(40 + 2.5 * speed, t, glide);
+    this.engineFilter.frequency.setTargetAtTime(200 + 600 * push, t, glide);
+    this.engineGain.gain.setTargetAtTime(
+      ENGINE_LEVEL * (ENGINE_IDLE + (1 - ENGINE_IDLE) * push),
+      t,
+      glide
+    );
+  }
+
+  /** Silent while paused. */
+  setMuted(muted: boolean) {
+    this.output.gain.setTargetAtTime(muted ? 0 : 1, context().currentTime, 0.05);
+  }
+
+  stop() {
+    this.noise.stop();
+    this.engine.stop();
+    this.output.disconnect();
   }
 }

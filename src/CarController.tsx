@@ -14,7 +14,13 @@ import { getRace } from "./raceState";
 import { DriveInput, IDLE, MAX_SPEED, placeAt } from "./driving";
 import type { Autopilot } from "./Race";
 import { Racer, RacerFrame } from "./Racer";
-import { playBoostEmpty, playHit, playJump, setBoostSound } from "./sfx";
+import {
+  listener,
+  playBoostEmpty,
+  playHit,
+  playJump,
+  setBoostSound,
+} from "./sfx";
 
 const DEFAULT_SPAWN: Placement = { position: new THREE.Vector3(0, 3, 0), yaw: 0 };
 
@@ -89,6 +95,16 @@ export function CarController({
   }, [paused]);
 
   useEffect(() => () => setBoostSound(false), []);
+
+  // the sleds are heard from the follow camera
+  useEffect(() => {
+    const c = camera.current;
+    if (!c) return;
+    c.add(listener);
+    return () => {
+      c.remove(listener);
+    };
+  }, [isOrbit]);
 
   useEffect(() => {
     // each sub returns an unsubscribe; without them, every re-run of this

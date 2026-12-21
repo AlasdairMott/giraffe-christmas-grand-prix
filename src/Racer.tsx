@@ -7,12 +7,14 @@ import {
   RoundCuboidCollider,
   vec3,
 } from "@react-three/rapier";
-import { RefObject, useRef } from "react";
+import { RefObject, useEffect, useRef } from "react";
 import * as THREE from "three";
 import { DriveInput, driveSled, GROUND_SPEED } from "./driving";
-import { Ground, groundAt } from "./ground";
+import { Ground, groundAt, GroundSurface } from "./ground";
 import type { Placement } from "./layout";
+import { listener, SledSound } from "./sfx";
 import { Sled } from "./Sled";
+import { spray } from "./spray";
 
 export type RacerFrame = {
   body: RapierRigidBody;
@@ -72,6 +74,31 @@ export function Racer({
   // where the sled was last frame
   const last = useRef<THREE.Vector3>();
   const flames = useRef<THREE.Group>(null);
+  // where the sled's sound plays from, and the sound
+  const speaker = useRef<THREE.Group>(null);
+  const sound = useRef<SledSound>();
+  const sprayOwed = useRef(0); // see spray()
+
+  // Made in an effect, not during render, so StrictMode's second render
+  // doesn't leave a first set of oscillators running.
+  useEffect(() => {
+    const holder = speaker.current;
+    if (!holder) return;
+    const made = new SledSound();
+    const placed = new THREE.PositionalAudio(listener);
+    // full volume within SOUND_NEAR, then falling off with distance
+    placed.setRefDistance(SOUND_NEAR);
+    made.output.connect(placed.getOutput());
+    holder.add(placed);
+    sound.current = made;
+    return () => {
+      made.stop();
+      holder.remove(placed);
+      sound.current = undefined;
+    };
+  }, []);
+
+  useEffect(() => sound.current?.setMuted(paused), [paused]);
 
   useFrame((_, delta) => {
     const body = bodyRef.current;
@@ -137,6 +164,24 @@ export function Racer({
     const grip = GROUND_SPEED[under.surface];
     const heading = driveSled(body, { ...wanted, jump }, ground, dt, grip);
     const boosting = wanted.boost && wanted.throttle > 0;
+    const velocity = vec3(body.linvel());
+    const speed = Math.hypot(velocity.x, velocity.z);
+
+    sound.current?.update({
+      speed,
+      throttle: wanted.throttle,
+      surface: under.surface,
+      grounded: grounded.current,
+    });
+    if (grounded.current && SNOW.has(under.surface)) {
+      sprayOwed.current = spray(
+        position,
+        heading,
+        velocity,
+        speed * dt,
+        sprayOwed.current
+      );
+    }
 
     // flames out the back while boosting, flickering
     if (flames.current) {
@@ -177,14 +222,13 @@ export function Racer({
     shadow.current?.position.set(position.x, under.y + 0.01, position.z);
 
     last.current = position.clone();
-    const v = body.linvel();
     onFrame?.({
       body,
       position,
       heading,
       jumped: jump,
       boosting,
-      speed: Math.hypot(v.x, v.z),
+      speed,
       dt,
     });
   });
@@ -228,6 +272,7 @@ export function Racer({
           onHit(closing, data?.player !== undefined ? "sled" : "wall");
         }}
       >
+        <group ref={speaker} />
         {/* visual only: the collider below doesn't lean */}
         <group ref={lean}>
           <Sled scale={0.2} giraffeRef={giraffe} color={color} />
@@ -288,6 +333,12 @@ const flameMaterial = (color: string, opacity: number) =>
   });
 const FLAME_OUTER = flameMaterial("#4fa8ff", 0.8);
 const FLAME_CORE = flameMaterial("#ffffff", 0.9);
+
+// What's snow: driving on it throws spray
+const SNOW = new Set<GroundSurface>(["terrain", "floor"]);
+// metres: a sled's sound is at full volume this close, then halves with
+// each doubling of the distance past it (the inverse distance model)
+const SOUND_NEAR = 5;
 
 // The ground, jump timing and the collider. Metres unless noted.
 const STEP_UP = 0.5; // ground up to this far above the runners is driven onto

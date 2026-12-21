@@ -2,7 +2,6 @@ import {
   Environment,
   KeyboardControls,
   KeyboardControlsEntry,
-  PositionalAudio,
   useKeyboardControls,
 } from "@react-three/drei";
 import { Canvas, useLoader } from "@react-three/fiber";
@@ -19,6 +18,7 @@ import { useRace } from "./raceState";
 import { Hud } from "./Hud";
 import { FOG_DENSITY, SKY, useCanvasDpr, useGraphics } from "./graphics";
 import { Post } from "./Post";
+import { playMusic } from "./sfx";
 import * as THREE from "three";
 
 export function WrappedApp() {
@@ -185,13 +185,12 @@ function App({ started = false }: { started?: boolean }) {
 
 const MUSIC_URL = "/music.mp3";
 
-// Loads the music with the other assets, so starting doesn't wait on it;
-// PositionalAudio then finds it in useLoader's cache.
+// Loads the music with the other assets, so starting doesn't wait on it.
+// It plays as it is, not from anywhere in the world.
 function Music({ playing }: { playing: boolean }) {
-  useLoader(THREE.AudioLoader, MUSIC_URL);
-  return playing ? (
-    <PositionalAudio autoplay url={MUSIC_URL} distance={100} loop />
-  ) : null;
+  const buffer = useLoader(THREE.AudioLoader, MUSIC_URL);
+  useEffect(() => (playing ? playMusic(buffer) : undefined), [playing, buffer]);
+  return null;
 }
 
 function AssetsLoaded() {

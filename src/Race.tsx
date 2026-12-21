@@ -32,7 +32,7 @@ import {
 import { Racer } from "./Racer";
 import { BOOST_MAX, PRESENT_BOOST } from "./boost";
 import { dots, setMinimap } from "./minimap";
-import { playFinish, playLap } from "./sfx";
+import { playCountdown, playFinish, playLap } from "./sfx";
 
 /** Drives the player's sled for it: on rails after the finish. */
 export type Autopilot = (body: RapierRigidBody, dt: number) => DriveInput;
@@ -93,6 +93,7 @@ type Opponent = {
 type Clock = {
   phase: RaceView["phase"];
   countdown: number; // seconds left
+  beeped: number; // the last number of the countdown beeped for
   time: number; // seconds since the start
   playerFinishedAt?: number;
   laps: number; // the most laps the player has finished, for the lap sound
@@ -103,6 +104,7 @@ type Clock = {
 const startClock = (): Clock => ({
   phase: "waiting",
   countdown: COUNTDOWN,
+  beeped: COUNTDOWN + 1,
   time: 0,
   laps: 0,
   wrongWay: 0,
@@ -212,9 +214,16 @@ export function Race({
     }
     if (c.phase === "countdown") {
       c.countdown -= dt;
+      // a beep as each number shows, and a higher one for Go
+      const showing = Math.ceil(c.countdown);
+      if (showing > 0 && showing < c.beeped) {
+        c.beeped = showing;
+        playCountdown(false);
+      }
       if (c.countdown <= 0) {
         c.phase = "racing";
         c.time = 0;
+        playCountdown(true);
       }
     } else if (c.phase !== "waiting") {
       c.time += dt;

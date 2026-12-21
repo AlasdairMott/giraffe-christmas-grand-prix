@@ -7,6 +7,7 @@ import { CarController } from "./CarController";
 import type { CityLayout } from "./layout";
 import { onCourse, Progress } from "./raceState";
 import { Autopilot, Race } from "./Race";
+import { SnowSpray } from "./SnowSpray";
 
 export const PhysicsScene = ({
   started,
@@ -58,6 +59,7 @@ export const PhysicsScene = ({
         version={cityVersion}
         round={resets}
       />
+      <SnowSpray paused={paused} />
       <CarController
         bodyRef={playerBody}
         spawn={city?.layout.spawn}
