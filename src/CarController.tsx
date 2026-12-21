@@ -15,7 +15,14 @@ import {
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { Controls } from "./enums";
-import { emptyKit, newKit, ROCKET_BOOST, setPlayerItem, Sled } from "./items";
+import {
+  emptyKit,
+  newKit,
+  ROCKET_BOOST,
+  rouletteLeft,
+  setPlayerItem,
+  Sled,
+} from "./items";
 import type { Placement } from "./layout";
 import { getRace, onGrid, RaceView } from "./raceState";
 import { DriveInput, IDLE, MAX_SPEED, placeAt } from "./driving";
@@ -256,7 +263,8 @@ export function CarController({
       boost: false, // Racer boosts from the sled's items
       jump,
       drift: keys.jump,
-      use,
+      // not while a new item's still spinning in the HUD
+      use: use && rouletteLeft() === 0,
     };
   };
 

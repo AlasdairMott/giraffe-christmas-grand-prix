@@ -327,10 +327,85 @@ a:hover {
   font-variant-numeric: tabular-nums;
 }
 
-/* the item slot with nothing in it */
-.hud-empty {
-  opacity: 0.6;
-  font-weight: 400;
+/* The item box: a pixel frame with the item's icon, its key on the corner
+   and its name underneath; faded and empty with no item. The frame and the
+   icons are drawn at 3 screen pixels to the art pixel: frame.png is a
+   12px 9-slice with 3px corners, and the icons are 20px */
+.item {
+  position: relative;
+  width: 78px;
+}
+
+.item-box {
+  box-sizing: border-box;
+  width: 78px;
+  height: 78px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 9px solid transparent;
+  border-image: url("/icons/frame.png") 3 fill / 9px stretch;
+  image-rendering: pixelated;
+}
+
+.item-box-empty {
+  opacity: 0.4;
+}
+
+.item-box img {
+  width: 60px;
+  height: 60px;
+}
+
+/* each icon of the roulette drops in from above */
+.item-spin {
+  animation: item-spin 0.05s linear;
+}
+
+@keyframes item-spin {
+  from {
+    transform: translateY(-70%);
+  }
+}
+
+/* and the item it stops on pops in */
+.item-stop {
+  animation: item-stop 0.3s ease-out;
+}
+
+@keyframes item-stop {
+  from {
+    transform: scale(1.5);
+  }
+}
+
+.item-key {
+  position: absolute;
+  top: 58px;
+  right: -8px;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: white;
+  color: #141a33;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 22px;
+  text-align: center;
+}
+
+.item-name {
+  margin-top: 6px;
+  color: white;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  /* an outline, so it reads over snow */
+  text-shadow:
+    -1px -1px 0 #141a33,
+    1px -1px 0 #141a33,
+    -1px 1px 0 #141a33,
+    1px 1px 0 #141a33;
 }
 
 .countdown {

@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef } from "react";
-import { ITEM_NAMES, usePlayerItem } from "./items";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Item, ITEM_NAMES, ITEMS, rouletteLeft, usePlayerItem } from "./items";
 import { dots, useMinimapLoop } from "./minimap";
 import { LAPS, useRace } from "./raceState";
+import { playRouletteStop, playRouletteTick } from "./sfx";
 
 /**
- * Top left: lap and place in a race, and the item held. In a race, the
+ * Top left: lap and place in a race, and the item held (ItemBox). In a race, the
  * countdown, warnings, a map of the loop, and the results at the finish
  * too. Through the flyover, only how to skip it.
  */
@@ -34,7 +35,7 @@ export function Hud({ onRestart }: { onRestart: () => void }) {
               </div>
             </div>
           )}
-          <ItemSlot />
+          <ItemBox />
         </div>
       )}
       {race.phase === "countdown" && race.countdown > 0 && (
@@ -80,11 +81,79 @@ export function Hud({ onRestart }: { onRestart: () => void }) {
   );
 }
 
-function ItemSlot() {
+// The item icons, painted to match the decorations (public/icons/), loaded
+// now so the first spin doesn't wait on them
+const ICON_URL = Object.fromEntries(
+  ITEMS.map((item) => [item, `/icons/${item}.png`])
+) as Record<Item, string>;
+ITEMS.forEach((item) => (new Image().src = ICON_URL[item]));
+// The roulette: the icons step by in turn, from a random one, ROULETTE_FIRST
+// ms apart at first and each gap ROULETTE_SLOW times the last, ~11 steps,
+// until the item's ROULETTE_TIME is up (items.ts) and it stops on the item
+const ROULETTE_FIRST = 50;
+const ROULETTE_SLOW = 1.12;
+
+/**
+ * The item held, as an icon in a frame, with its key and name; a dim empty
+ * frame with none. A new item spins in first (a roulette), and pops in
+ * with a chime when it stops.
+ */
+function ItemBox() {
   const item = usePlayerItem();
+  // while spinning, the icon showing and the step, which keys the slide-in
+  const [spin, setSpin] = useState<{ icon: Item; step: number }>();
+  const [stops, setStops] = useState(0); // keys the pop
+  useEffect(() => {
+    if (!item || rouletteLeft() === 0) return;
+    const start = Math.floor(Math.random() * ITEMS.length);
+    let step = 0;
+    let timer: number;
+    // the time left is read from the clock each step, not added up from
+    // the gaps, so a late timer (a busy frame) can't make the box stop
+    // after the item can already be used
+    const next = () => {
+      const gap = ROULETTE_FIRST * ROULETTE_SLOW ** step;
+      const now = rouletteLeft();
+      if (gap >= now) {
+        timer = window.setTimeout(() => {
+          setSpin(undefined);
+          setStops((n) => n + 1);
+          playRouletteStop();
+        }, now);
+        return;
+      }
+      setSpin({ icon: ITEMS[(start + step) % ITEMS.length], step });
+      playRouletteTick(step);
+      step++;
+      timer = window.setTimeout(next, gap);
+    };
+    next();
+    return () => {
+      window.clearTimeout(timer);
+      setSpin(undefined);
+    };
+  }, [item]);
+
+  const icon = item && (spin?.icon ?? item);
+  const ready = spin ? undefined : item; // the item, once it's stopped
   return (
-    <div className="hud-panel">
-      {item ? `${ITEM_NAMES[item]} (E)` : <span className="hud-empty">No item</span>}
+    <div className="item">
+      <div
+        className={item ? "item-box" : "item-box item-box-empty"}
+        role="img"
+        aria-label={ready ? ITEM_NAMES[ready] : item ? "Item spinning" : "No item"}
+      >
+        {icon && (
+          <img
+            key={spin ? `spin-${spin.step}` : `stop-${stops}`}
+            className={spin ? "item-spin" : "item-stop"}
+            src={ICON_URL[icon]}
+            alt=""
+          />
+        )}
+      </div>
+      {ready && <span className="item-key">E</span>}
+      {ready && <div className="item-name">{ITEM_NAMES[ready]}</div>}
     </div>
   );
 }

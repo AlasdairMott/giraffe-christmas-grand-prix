@@ -24,7 +24,7 @@ export type Item =
   | "candy-cane"
   | "cracker"
   | "sleigh";
-const ITEMS: Item[] = ["boost", "snowball", "coal", "candy-cane", "cracker", "sleigh"];
+export const ITEMS: Item[] = ["boost", "snowball", "coal", "candy-cane", "cracker", "sleigh"];
 export const ITEM_NAMES: Record<Item, string> = {
   boost: "Boost",
   snowball: "Snowball",
@@ -306,15 +306,23 @@ function steer(t: Thrown, dt: number) {
 }
 const UP = new THREE.Vector3(0, 1, 0);
 
-// What the player holds, for the HUD.
+// What the player holds, for the HUD. A new item spins in the HUD's item
+// box for ROULETTE_TIME first, and can't be used until it stops.
+export const ROULETTE_TIME = 1; // seconds
 let playerItem: Item | undefined;
+let rollingUntil = 0; // when the spin stops, by performance.now()
 const listeners = new Set<() => void>();
 
 export function setPlayerItem(item: Item | undefined) {
   if (item === playerItem) return;
+  if (item && !playerItem) rollingUntil = performance.now() + ROULETTE_TIME * 1000;
   playerItem = item;
   listeners.forEach((listener) => listener());
 }
+
+/** Milliseconds until the player's new item stops spinning; 0 once it has. */
+export const rouletteLeft = () =>
+  playerItem ? Math.max(0, rollingUntil - performance.now()) : 0;
 
 export const usePlayerItem = () =>
   useSyncExternalStore(

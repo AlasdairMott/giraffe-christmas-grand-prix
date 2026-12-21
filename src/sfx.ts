@@ -197,6 +197,22 @@ export function playFirework(rise: number) {
   }
 }
 
+/** The item box's roulette: a click per icon, each a little lower as it slows. */
+export function playRouletteTick(step: number) {
+  const ctx = context();
+  const t = ctx.currentTime;
+  const f = 1400 * 0.96 ** step;
+  tone(ctx, t, "square", f, f, 0.05, 0.002, 0.03);
+}
+
+/** The roulette stopping on an item: two chimes up a fifth. */
+export function playRouletteStop() {
+  const ctx = context();
+  const t = ctx.currentTime;
+  chime(ctx, t, 1047, 0.3); // C6
+  chime(ctx, t + 0.08, 1568, 0.3); // G6
+}
+
 /** Using an item with none: a dull click, falling. */
 export function playEmpty() {
   const ctx = context();
