@@ -8,8 +8,8 @@ import * as THREE from "three";
 // other (each axis wrapped modulo the box's size), so there's always the
 // same snow round you, and at speed it streams past. The flake is a card
 // cut out by alpha test, as in Decorations, so it's fogged by its own
-// distance. Its texture is public/decorations/flake.png.
-const FLAKE_URL = "/decorations/flake.png";
+// distance. Its texture is public/particles/flake.png.
+const FLAKE_URL = "/particles/flake.png";
 const FLAKES = 4000;
 const BOX = new THREE.Vector3(30, 16, 30); // metres
 const BOX_LIFT = 3; // metres: the box's middle above the camera

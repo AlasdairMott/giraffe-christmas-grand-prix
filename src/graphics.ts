@@ -21,7 +21,7 @@ export const SKY = "#def5ff";
 export const FOG_DENSITY = 0.004;
 
 const KEY = "graphics";
-const DEFAULT: Graphics = { filter: "off", vignette: false };
+const DEFAULT: Graphics = { filter: "32", vignette: false };
 
 let graphics = load();
 const listeners = new Set<() => void>();
