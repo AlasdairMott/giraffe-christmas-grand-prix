@@ -17,6 +17,8 @@ import { CITY_STEPS, setStep, useLoading } from "./loading";
 import { MenuView, PauseButton, PauseMenu } from "./PauseMenu";
 import { useRace } from "./raceState";
 import { Hud } from "./Hud";
+import { SKY, useCanvasDpr, useGraphics } from "./graphics";
+import { Post } from "./Post";
 import * as THREE from "three";
 
 export function WrappedApp() {
@@ -63,6 +65,8 @@ function App({ started = false }: { started?: boolean }) {
     );
   const reloadCity = () => setCityVersion((n) => n + 1);
   const racing = useRace().on;
+  const { filter } = useGraphics();
+  const dpr = useCanvasDpr(filter);
   const restart = () => setResets((n) => n + 1);
   // set while our own toggle is leaving fullscreen, so that doesn't pause
   const leavingFullscreen = useRef(false);
@@ -120,8 +124,15 @@ function App({ started = false }: { started?: boolean }) {
     <>
       <Canvas
         shadows
+        dpr={dpr}
         camera={{ position: [10, 12, 12], fov: 25 }}
-        style={{ width: "100vw", height: "100vh", background: "#def5ff" }}
+        style={{
+          width: "100vw",
+          height: "100vh",
+          background: SKY,
+          // with a palette on, the canvas draws few pixels; keep them square
+          imageRendering: filter === "off" ? "auto" : "pixelated",
+        }}
       >
         {/* Everything that loads sits in this one boundary, so its
             children mount together once the last file arrives */}
@@ -136,6 +147,7 @@ function App({ started = false }: { started?: boolean }) {
           <Music playing={started} />
           <AssetsLoaded />
         </Suspense>
+        <Post />
       </Canvas>
       {started && !paused && (
         <>

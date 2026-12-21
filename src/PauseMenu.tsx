@@ -1,7 +1,8 @@
 import { canFullscreen, useIsFullscreen } from "./fullscreen";
+import { FILTERS, setGraphics, useGraphics } from "./graphics";
 import { LAPS, OPPONENTS, useRaceNote } from "./raceState";
 
-export type MenuView = "closed" | "pause" | "help";
+export type MenuView = "closed" | "pause" | "help" | "graphics";
 
 const controls = (racing: boolean): [string, string][] => [
   ["W or ↑", "Forward"],
@@ -23,7 +24,7 @@ export function PauseMenu({
   onFullscreen,
   onReloadCity,
 }: {
-  view: "pause" | "help";
+  view: Exclude<MenuView, "closed">;
   setView: (view: MenuView) => void;
   racing: boolean; // laps of a drawn loop, rather than driving freely
   onReset: () => void;
@@ -50,6 +51,7 @@ export function PauseMenu({
           <button onClick={onFullscreen} disabled={!canFullscreen()}>
             {isFullscreen ? "Exit fullscreen" : "Fullscreen"}
           </button>
+          <button onClick={() => setView("graphics")}>Graphics</button>
           <button onClick={() => setView("help")}>Help</button>
           {!canFullscreen() && (
             <p className="menu-note">
@@ -59,6 +61,8 @@ export function PauseMenu({
           {raceNote && <p className="menu-note">{raceNote}</p>}
           <p className="menu-note">{buildStamp()}</p>
         </div>
+      ) : view === "graphics" ? (
+        <Graphics onBack={() => setView("pause")} />
       ) : (
         <div className="menu" role="dialog" aria-label="Help">
           <h2>Help</h2>
@@ -88,6 +92,40 @@ export function PauseMenu({
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+function Graphics({ onBack }: { onBack: () => void }) {
+  const { filter, vignette } = useGraphics();
+  return (
+    <div className="menu" role="dialog" aria-label="Graphics">
+      <h2>Graphics</h2>
+      <p>Colours</p>
+      <div className="menu-choice" role="group" aria-label="Colours">
+        {FILTERS.map((option) => (
+          <button
+            key={option}
+            aria-pressed={filter === option}
+            onClick={() => setGraphics({ filter: option })}
+          >
+            {option === "off" ? "All" : option}
+          </button>
+        ))}
+      </div>
+      <p className="menu-note">
+        16 and 32 colours are dithered, and drawn with bigger pixels: about
+        240 and 480 rows.
+      </p>
+      <button
+        aria-pressed={vignette}
+        onClick={() => setGraphics({ vignette: !vignette })}
+      >
+        Vignette: {vignette ? "on" : "off"}
+      </button>
+      <button className="primary" autoFocus onClick={onBack}>
+        Back
+      </button>
     </div>
   );
 }
