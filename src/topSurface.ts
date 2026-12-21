@@ -10,6 +10,11 @@ export type Top = {
 // Aim for about this many cells along the site's longer side.
 const CELLS_ACROSS = 256;
 const MIN_CELL = 2; // metres
+// Giraffe drapes a road 0.1m above the elevation data, but sends the
+// terrain as its own simplified mesh, within 0.1m of the data: so the
+// terrain pokes through the road in patches. Terrain this little above a
+// road there counts as the road.
+const ROAD_UNDER = 0.2; // metres
 
 /**
  * Answers "what is the highest surface at (x, z)?", optionally "...no higher
@@ -117,6 +122,7 @@ export function topSurface(meshes: THREE.Mesh[], box: THREE.Box3) {
     const i = row(z) * nx + column(x);
     let bestY = -Infinity;
     let best = -1; // the triangle
+    let roadY = -Infinity; // the highest road
     for (let m = start[i]; m < start[i + 1]; m++) {
       const t = members[m];
       const o = t * 9;
@@ -130,12 +136,18 @@ export function topSurface(meshes: THREE.Mesh[], box: THREE.Box3) {
       const wc = 1 - wa - wb;
       if (wa < 0 || wb < 0 || wc < 0) continue;
       const y = wa * ay + wb * by + wc * cy;
-      if (y > bestY && y <= below) {
+      if (y > below) continue;
+      if (y > bestY) {
         bestY = y;
         best = t;
       }
+      if (surfaces[t] === "road") roadY = Math.max(roadY, y);
     }
     if (best < 0) return undefined;
+    const surface =
+      surfaces[best] === "terrain" && roadY >= bestY - ROAD_UNDER
+        ? "road"
+        : surfaces[best];
     // (b - a) × (c - a), turned to face up: facing is ignored above
     const o = best * 9;
     const e1 = new THREE.Vector3(
@@ -150,7 +162,7 @@ export function topSurface(meshes: THREE.Mesh[], box: THREE.Box3) {
     );
     const normal = e1.cross(e2).normalize();
     if (normal.y < 0) normal.negate();
-    return { y: bestY, surface: surfaces[best], normal };
+    return { y: bestY, surface, normal };
   };
 }
 

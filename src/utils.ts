@@ -50,6 +50,43 @@ export type Surface = "building" | "road" | "terrain";
 // No single building covers that much; a terrain heightfield covers ~all of it.
 const TERRAIN_FOOTPRINT_SHARE = 0.3;
 
+// A mesh taller than KERB is a building, unless it's a sheet draped over
+// the ground: a road on a hill climbs with it, so its height overall says
+// nothing, but nothing in it stands taller than its kerb (see
+// standingHeight). Even then, one that rises more than MAX_ROAD_GRADE for
+// its size is a building (a dome, say, whose vertices don't stack).
+const KERB = 0.5; // metres
+const MAX_ROAD_GRADE = 0.3;
+const PLAN_TOLERANCE = 0.01; // metres: vertices this close in plan stack
+
+/**
+ * How tall a mesh stands at any one place: the most its vertices at the
+ * same plan position (x, y here, as z is up) differ in height, in model
+ * units. A building's walls put its eaves over its base, so it's the
+ * building's height. A road Giraffe has draped over the terrain has one
+ * vertex at each place, or the two of its kerb wall, so it's the kerb's
+ * height however far the hill under it rises.
+ */
+function standingHeight(geometry: THREE.BufferGeometry) {
+  const position = geometry.getAttribute("position");
+  const cell = PLAN_TOLERANCE / SCALE;
+  const range = new Map<string, { low: number; high: number }>();
+  let most = 0;
+  for (let i = 0; i < position.count; i++) {
+    const key = `${Math.round(position.getX(i) / cell)},${Math.round(position.getY(i) / cell)}`;
+    const z = position.getZ(i);
+    const r = range.get(key);
+    if (!r) {
+      range.set(key, { low: z, high: z });
+      continue;
+    }
+    r.low = Math.min(r.low, z);
+    r.high = Math.max(r.high, z);
+    most = Math.max(most, r.high - r.low);
+  }
+  return most;
+}
+
 /**
  * Sorts the imported meshes into buildings, roads and terrain and gives each
  * a material. Works in the model's own z-up units, so call it before the
@@ -117,15 +154,22 @@ export function processImportedGeometry(
 
       const share =
         footprint(new THREE.Box3().setFromObject(mesh)) / siteFootprint;
-      let surface: Surface;
-      if (
+      const terrain =
         /terrain/i.test(mesh.name) ||
-        (height > 0.5 && share >= TERRAIN_FOOTPRINT_SHARE)
-      ) {
+        (height > KERB && share >= TERRAIN_FOOTPRINT_SHARE);
+      // only worked out for what might be a road on a slope
+      const standing =
+        height <= KERB ? height : terrain ? 0 : standingHeight(mesh.geometry) * SCALE;
+      const plan =
+        Math.hypot(bbox.max.x - bbox.min.x, bbox.max.y - bbox.min.y) * SCALE;
+      const road =
+        height <= KERB || (standing <= KERB && height <= MAX_ROAD_GRADE * plan);
+      let surface: Surface;
+      if (terrain) {
         surface = "terrain";
         setPlanUvs(mesh.geometry, SCALE / SNOW_TILE);
         mesh.material = snowMaterial;
-      } else if (height > 0.5) {
+      } else if (!road) {
         surface = "building";
         if (height < 5) {
           mesh.material = new THREE.MeshStandardMaterial({
@@ -144,7 +188,7 @@ export function processImportedGeometry(
         setPlanUvs(mesh.geometry, SCALE / ROAD_TILE);
         mesh.material = new THREE.MeshStandardMaterial({
           // raised roads (kerbed, footpaths) a little lighter
-          color: height < 0.2 ? "#c8c8c8" : "#ffffff",
+          color: standing < 0.2 ? "#c8c8c8" : "#ffffff",
           map: textures.asphalt,
         });
       }

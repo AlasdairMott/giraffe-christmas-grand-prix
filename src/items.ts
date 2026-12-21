@@ -18,20 +18,51 @@ export const ITEM_NAMES: Record<Item, string> = {
   "candy-cane": "Candy cane",
   cracker: "Christmas cracker",
 };
-export const randomItem = () => ITEMS[Math.floor(Math.random() * ITEMS.length)];
+
+// The odds of each item, by place. Weights for the leader and for last;
+// between, mixed by how far down the order the sled is. The leader mostly
+// gets things to defend with, the back things to catch up with.
+const ODDS: Record<Item, [leader: number, last: number]> = {
+  coal: [4, 1],
+  snowball: [3, 2],
+  cracker: [1, 2],
+  "candy-cane": [1, 3],
+  boost: [1, 4],
+};
+
+/**
+ * A random item for a sled `rank` of the way down the order (0 leading,
+ * 1 last; midway out of a race). Roulette-wheel selection: each item's
+ * chance is its share of the total weight.
+ */
+export function randomItem(rank = 0.5) {
+  const weights = ITEMS.map((item) =>
+    THREE.MathUtils.lerp(ODDS[item][0], ODDS[item][1], rank)
+  );
+  let pick = Math.random() * weights.reduce((sum, w) => sum + w, 0);
+  for (let i = 0; i < ITEMS.length; i++) {
+    pick -= weights[i];
+    if (pick < 0) return ITEMS[i];
+  }
+  return ITEMS[ITEMS.length - 1]; // rounding
+}
 
 export const ITEM_BOOST = 2; // seconds of boost from the item
 export const SPIN_TIME = 1; // seconds a hit sled spins: one turn
 export const CRACKER_RADIUS = 5; // metres
 
-/** One sled's items: what it holds, and how long its boost and spin have left. */
-export type Kit = { item?: Item; boost: number; spin: number };
-export const newKit = (): Kit => ({ boost: 0, spin: 0 });
+/**
+ * One sled's items: what it holds, how long its boost and spin have left,
+ * and how long it's been in another's slipstream (see slipstream.ts).
+ */
+export type Kit = { item?: Item; boost: number; spin: number; draft: number };
+export const newKit = (): Kit => ({ boost: 0, spin: 0, draft: 0 });
 /** Empties a kit in place: sleds keep the same kit object throughout. */
 export function emptyKit(kit: Kit) {
   kit.item = undefined;
   kit.boost = 0;
   kit.spin = 0;
+  kit.draft = 0;
 }
 
 /** A sled as the items see it. Racer adds each to `sleds` while it exists. */
@@ -39,6 +70,7 @@ export type Sled = {
   body: RefObject<RapierRigidBody>;
   kit: Kit;
   player: boolean;
+  rank?: number; // how far down a race's order: 0 leading, 1 last
 };
 export const sleds = new Set<Sled>();
 
@@ -52,6 +84,7 @@ export function spinOut(sled: Sled) {
   if (sled.kit.spin > 0) return;
   sled.kit.spin = SPIN_TIME;
   sled.kit.boost = 0;
+  sled.kit.draft = 0;
   const p = position(sled);
   if (p) playSpin(levelAt(p));
 }

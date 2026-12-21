@@ -66,7 +66,7 @@ const TRACK_GIFT_SPACING = 12; // metres along the track between presents
 // across the road, a present every GIFT_ROW_GAP, so a sled at the back of
 // the pack still finds one. A row about every five seconds at racing speed.
 const RACE_GIFT_SPACING = 120;
-const GIFT_ROW_GAP = 3; // metres
+const GIFT_ROW_GAP = 1.2; // metres: about two sleds wide
 const MAX_GIFT_ROW = 4;
 // presents weave this far either side of the centreline, over this length
 const GIFT_WEAVE = 1.5;

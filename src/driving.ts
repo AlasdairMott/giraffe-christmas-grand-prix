@@ -20,7 +20,9 @@ const MIN_STEER = 0.35; // ...to this fraction, so you can still turn from a sto
 const AIR_STEER = 0.5; // fraction of turn rate while airborne
 const UPRIGHT_STIFFNESS = 25; // spring turning pitch and roll to the slope (level in the air)
 const UPRIGHT_DAMPING = 6;
-const JUMP_SPEED = 4; // m/s off the ground: ~0.8m high, ~0.8s in the air
+// m/s off the ground: a hop ~0.3m high and ~0.5s long, short so a drift
+// (Racer) starts soon after it
+const JUMP_SPEED = 2.5;
 const SPIN_DRAG = 2.5; // spun out: speed × e^(-2.5t), 8% left after a second
 
 // The share of top speed each kind of ground allows, and how much faster
@@ -28,7 +30,7 @@ const SPIN_DRAG = 2.5; // spun out: speed × e^(-2.5t), 8% left after a second
 export const GROUND_SPEED: Record<GroundSurface, number> = {
   road: 1,
   ramp: 1,
-  building: 1, // roofs, and roads tall enough to be taken for buildings
+  building: 1, // roofs
   terrain: 0.55,
   floor: 0.55,
   water: 0.35,
@@ -42,7 +44,10 @@ export type DriveInput = {
   throttle: number;
   steer: number; // -1 right .. 1 left
   boost: boolean; // set by Racer from the sled's items, not by the driver
-  jump: boolean; // only acted on when on the ground
+  jump: boolean; // pressed this frame; only acted on when on the ground
+  // the jump key held: a jump made while steering starts a drift that
+  // lasts while it's held (see Racer)
+  drift: boolean;
   use: boolean; // use the item held: pressed this frame
   // spun out by an item: turning at this many rad/s, sliding to a stop,
   // whatever the rest says
@@ -148,6 +153,7 @@ export const IDLE: DriveInput = {
   steer: 0,
   boost: false,
   jump: false,
+  drift: false,
   use: false,
 };
 

@@ -37,6 +37,7 @@ import {
   emptyKit,
   Kit,
   newKit,
+  sleds,
 } from "./items";
 import { dots, setMinimap } from "./minimap";
 import { playCountdown, playFinish, playLap } from "./sfx";
@@ -103,6 +104,7 @@ type Opponent = {
   kit: Kit;
   player: false;
   held: number; // seconds it's held its item
+  rank?: number; // see Sled
 };
 
 type Clock = {
@@ -217,6 +219,8 @@ export function Race({
     return () => {
       setPads([]);
       clearItems();
+      // out of a race, items come at middling odds
+      sleds.forEach((sled) => (sled.rank = undefined));
     };
   }, [pads]);
 
@@ -308,6 +312,16 @@ export function Race({
       me.z = position.z;
     }
 
+    // how far down the order each sled is, for its item odds: 0 leading,
+    // 1 last; finishers by how far they've gone, like everyone else
+    const totals = [player.total, ...opponents.map((o) => o.progress?.total ?? 0)];
+    const rank = (total: number) =>
+      totals.filter((t) => t > total).length / (totals.length - 1);
+    opponents.forEach((o) => (o.rank = rank(o.progress?.total ?? 0)));
+    for (const sled of sleds) {
+      if (sled.body === playerBody) sled.rank = rank(player.total);
+    }
+
     // place: finishers in the order they finished, then everyone else by
     // how far they've gone
     const mine = c.playerFinishedAt;
@@ -391,6 +405,7 @@ export function Race({
       steer,
       boost: false, // Racer boosts from the sled's items
       jump: false,
+      drift: false,
       use: decide(o, position, nose.setY(0).normalize(), bend, dt),
     };
   };

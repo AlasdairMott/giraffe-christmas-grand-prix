@@ -9,7 +9,7 @@ const controls = (racing: boolean): [string, string][] => [
   ["S or ↓", "Brake, then reverse"],
   ["A D or ← →", "Steer"],
   ["E or Shift", "Use your item"],
-  ["Space", "Jump"],
+  ["Space", "Hop; hold while steering to drift"],
   ["R", racing ? "Back on the road" : "Back to start"],
   ["F", "Fullscreen"],
   ["Esc", "Pause"],
@@ -73,8 +73,11 @@ export function PauseMenu({
               snowball, a lump of coal to drop behind you, a candy cane that
               chases the sled in front, or a cracker that spins out anyone
               close by. You hold one at a time, and the other sleds use them
-              too. The red pads on the straights boost you. Off the road and
-              in the sea you go slower.
+              too. The red pads on the straights boost you, and so does
+              following close behind another sled until the wind streaks
+              fill. Hop while steering and hold to drift: let go once the
+              sparks turn blue for a boost. Off the road and in the sea you
+              go slower.
             </p>
           ) : (
             <p>

@@ -188,6 +188,7 @@ export function CarController({
       steer: (keys.left ? 1 : 0) - (keys.right ? 1 : 0),
       boost: false, // Racer boosts from the sled's items
       jump,
+      drift: keys.jump,
       use,
     };
   };

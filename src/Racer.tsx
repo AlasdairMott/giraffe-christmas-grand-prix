@@ -7,7 +7,7 @@ import {
   RoundCuboidCollider,
   vec3,
 } from "@react-three/rapier";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { onPad, PAD_BOOST } from "./boostPads";
 import { DriveInput, driveSled, GROUND_SPEED, IDLE } from "./driving";
@@ -23,7 +23,16 @@ import {
 import type { Placement } from "./layout";
 import { listener, SledSound, SOUND_NEAR } from "./sfx";
 import { Sled } from "./Sled";
-import { spray } from "./spray";
+import {
+  DRAFT_BOOST,
+  DRAFT_DRAIN,
+  DRAFT_SPEED,
+  DRAFT_TIME,
+  drawStreaks,
+  inSlipstream,
+  makeStreaks,
+} from "./slipstream";
+import { sparks, spray } from "./spray";
 
 export type RacerFrame = {
   body: RapierRigidBody;
@@ -44,9 +53,10 @@ export type RacerData = {
 
 /**
  * One sled, driven by whatever `input` returns each frame: the keyboard for
- * the player, the race for the others. Handles the ground, driving, items
- * (spinning out, boosting, using what it holds), the lean and the shadow;
- * onFrame runs after, for the follow camera.
+ * the player, the race for the others. Handles the ground, driving,
+ * drifting, slipstreams, items (spinning out, boosting, using what it
+ * holds), the lean and the shadow; onFrame runs after, for the follow
+ * camera.
  *
  * The ground comes from a lookup by position (ground.ts), not from physics
  * contacts. On the ground the sled is held exactly on it; in the air,
@@ -87,6 +97,17 @@ export function Racer({
   const speaker = useRef<THREE.Group>(null);
   const sound = useRef<SledSound>();
   const sprayOwed = useRef(0); // see spray()
+  const sparksOwed = useRef(0); // see sparks()
+  // a drift: which way it turns (1 left, -1 right), and how long it's been
+  // on the ground
+  const drift = useRef<{ way: number; time: number }>();
+  const streaks = useMemo(makeStreaks, []);
+  useEffect(
+    () => () => {
+      streaks.dispose();
+    },
+    [streaks]
+  );
 
   // Made in an effect, not during render, so StrictMode's second render
   // doesn't leave a first set of oscillators running.
@@ -119,12 +140,12 @@ export function Racer({
 
   const onPresent = () => {
     if (kit.item) return false;
-    kit.item = randomItem();
+    kit.item = randomItem(sled.rank);
     if (player) setPlayerItem(kit.item);
     return true;
   };
 
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
     const body = bodyRef.current;
     if (!body || paused) {
       return;
@@ -179,13 +200,45 @@ export function Racer({
     body.setTranslation(position, true);
     const ground = grounded.current ? under.normal : null;
 
-    // Items: a sled that's been hit spins, whatever it's told; otherwise a
-    // pad or a boost item boosts it at full throttle.
+    // A sled that's been hit spins, whatever it's told. Otherwise it may
+    // drift, and a pad, an item, a slipstream or the end of a drift boosts
+    // it at full throttle.
     let wanted = input(body, dt);
+    const was = body.linvel();
+    const speedWas = Math.hypot(was.x, was.z);
     if (kit.spin > 0) {
       kit.spin = Math.max(0, kit.spin - dt);
+      drift.current = undefined;
       wanted = { ...IDLE, spin: SPIN_RATE };
     } else {
+      // Drifting: a jump while steering hops into a drift that way. While
+      // jump is held it turns harder that way, steering only changing how
+      // much; let go after DRIFT_CHARGE on the ground, it's a boost.
+      let d = drift.current;
+      if (d && (!wanted.drift || speedWas < DRIFT_MIN_SPEED)) {
+        if (d.time >= DRIFT_CHARGE) {
+          kit.boost = Math.max(kit.boost, DRIFT_BOOST);
+        }
+        d = drift.current = undefined;
+      }
+      if (
+        !d &&
+        wanted.jump &&
+        ground &&
+        Math.abs(wanted.steer) > DRIFT_STEER &&
+        speedWas >= DRIFT_MIN_SPEED
+      ) {
+        d = drift.current = { way: Math.sign(wanted.steer), time: 0 };
+      }
+      if (d) {
+        if (grounded.current) d.time += dt;
+        const into = d.way * wanted.steer; // -1 out of the drift .. 1 into it
+        wanted = {
+          ...wanted,
+          steer: d.way * (DRIFT_TURN + DRIFT_TURN_RANGE * into),
+        };
+      }
+
       if (grounded.current && onPad(position)) {
         kit.boost = Math.max(kit.boost, PAD_BOOST);
       }
@@ -204,6 +257,23 @@ export function Racer({
     const velocity = vec3(body.linvel());
     const speed = Math.hypot(velocity.x, velocity.z);
     if (wanted.use) fireItem(sled, position, heading, velocity);
+
+    // Slipstream (see slipstream.ts); not while boosting already
+    if (
+      kit.spin === 0 &&
+      kit.boost === 0 &&
+      speed >= DRAFT_SPEED &&
+      inSlipstream(sled, position, heading)
+    ) {
+      kit.draft += dt;
+      if (kit.draft >= DRAFT_TIME) {
+        kit.draft = 0;
+        kit.boost = DRAFT_BOOST;
+      }
+    } else {
+      kit.draft = Math.max(0, kit.draft - DRAFT_DRAIN * dt);
+    }
+    drawStreaks(streaks, kit.draft / DRAFT_TIME, state.clock.elapsedTime);
 
     sound.current?.update({
       speed,
@@ -239,10 +309,25 @@ export function Racer({
     const along = vec3(body.linvel()).dot(heading);
     const sideways = along * body.angvel().y;
     const targetLean = -MAX_LEAN * Math.tanh(sideways / LEAN_FULL_ACCEL);
+    // Drifting, the sled is drawn turned further into the turn than it's
+    // going, so it looks to slide
+    const targetYaw = drift.current ? drift.current.way * DRIFT_YAW : 0;
     if (lean.current) {
-      lean.current.rotation.z +=
-        (targetLean - lean.current.rotation.z) *
-        (1 - Math.exp(-LEAN_RESPONSE * dt));
+      const settle = 1 - Math.exp(-LEAN_RESPONSE * dt);
+      lean.current.rotation.z += (targetLean - lean.current.rotation.z) * settle;
+      lean.current.rotation.y += (targetYaw - lean.current.rotation.y) * settle;
+    }
+    // sparks off the runners while drifting: blue once letting go would boost
+    const d = drift.current;
+    if (d && grounded.current) {
+      const ready = d.time >= DRIFT_CHARGE;
+      sparksOwed.current = sparks(
+        position,
+        heading.clone().applyAxisAngle(UP, lean.current?.rotation.y ?? 0),
+        velocity,
+        sparksOwed.current + dt * (ready ? SPARK_RATE : SPARK_RATE / 3),
+        ready ? SPARK_READY : SPARK_CHARGING
+      );
     }
     // The giraffe leans further, on a damped spring, so it lags and
     // overshoots a little when the turn starts and ends.
@@ -311,6 +396,7 @@ export function Racer({
         }}
       >
         <group ref={speaker} />
+        <primitive object={streaks} />
         {/* visual only: the collider below doesn't lean */}
         <group ref={lean}>
           <Sled scale={0.2} giraffeRef={giraffe} color={color} />
@@ -376,6 +462,19 @@ const FLAME_CORE = flameMaterial("#ffffff", 0.9);
 const SNOW = new Set<GroundSurface>(["terrain", "floor"]);
 // one turn while spun out
 const SPIN_RATE = (2 * Math.PI) / SPIN_TIME;
+const UP = new THREE.Vector3(0, 1, 0);
+
+// Drifting. Turn rates are shares of full steering's.
+const DRIFT_STEER = 0.3; // steering at least this much when jumping starts one
+const DRIFT_MIN_SPEED = 8; // m/s; slower, a drift ends
+const DRIFT_TURN = 1.3; // steering neither way...
+const DRIFT_TURN_RANGE = 0.4; // ...plus or minus this, steering into or out of it
+const DRIFT_CHARGE = 1; // seconds on the ground before letting go boosts
+const DRIFT_BOOST = 0.8; // seconds of boost
+const DRIFT_YAW = 0.35; // rad (~20°) the sled is drawn turned into the drift
+const SPARK_RATE = 45; // a second, once ready; a third as many before
+const SPARK_READY = new THREE.Color("#4fa8ff"); // the boost flame's blue
+const SPARK_CHARGING = new THREE.Color("#ffffff");
 
 // The ground, jump timing and the collider. Metres unless noted.
 const STEP_UP = 0.5; // ground up to this far above the runners is driven onto
@@ -384,7 +483,7 @@ const STEP_UP = 0.5; // ground up to this far above the runners is driven onto
 const STICK = 0.3;
 const LAND = 0.02; // in the air, lands this close above the ground (or in it)
 const MIN_GROUND_NORMAL_Y = 0.6; // steeper than ~53° is slid down, not driven
-const JUMP_LOCK = 0.15; // s; by then the sled is ~0.5m up
+const JUMP_LOCK = 0.15; // s; by then the sled is ~0.25m up
 const SLED_ROUNDING = 0.12; // radius of the collider's edges
 // Ground rising past STEP_UP within this height of the runners is in the way
 const BODY_HEIGHT = 2;
