@@ -1,11 +1,13 @@
 import { quat, RapierRigidBody, vec3 } from "@react-three/rapier";
 import * as THREE from "three";
+import { speedScale } from "./engineClass";
 import type { GroundSurface } from "./ground";
 import type { Placement } from "./layout";
 
 // The arcade driving model every sled uses, player or not.
 
-// Handling. Speeds in m/s, rates per second.
+// Handling. Speeds in m/s, rates per second. The speeds and accelerations
+// are 100cc's; the engine class scales them all (engineClass.ts).
 export const MAX_SPEED = 24; // ~86 km/h
 export const BOOST_SPEED = 36; // holding shift
 const REVERSE_SPEED = 6;
@@ -23,7 +25,8 @@ const COAST_DRAG = 0.6; // decay rate with no throttle: speed × e^(-0.6t), ~45%
 const GRIP = 8; // how fast sideways sliding dies away; lower drifts more
 // Turning at full steer: TURN_RATE up to FULL_STEER_SPEED, falling in a
 // straight line to TURN_RATE_TOP at MAX_SPEED and above. Full lock at top
-// speed is a ~15m radius rather than 10m; drifting turns tighter.
+// speed is a ~15m radius rather than 10m; drifting turns tighter. Not
+// scaled by the class, so at 200cc's top speed it's ~21m.
 const TURN_RATE = 2.4; // rad/s, ~140°/s
 const TURN_RATE_TOP = 1.6; // ~90°/s
 const FULL_STEER_SPEED = 3; // below this speed, steering is scaled down...
@@ -64,6 +67,9 @@ export type DriveInput = {
   // whatever the rest says
   spin?: number;
 };
+
+/** Top speed without boost, at the engine class chosen. */
+export const topSpeed = () => MAX_SPEED * speedScale();
 
 const moveTowards = (value: number, target: number, maxStep: number) =>
   value + THREE.MathUtils.clamp(target - value, -maxStep, maxStep);
@@ -116,8 +122,10 @@ export function driveSled(
       along *= Math.exp(-SPIN_DRAG * dt);
       sideways *= Math.exp(-SPIN_DRAG * dt);
     } else if (input.throttle !== 0) {
+      const scale = speedScale(); // the engine class
       const target =
         grip *
+        scale *
         (input.throttle > 0
           ? (input.boost ? BOOST_SPEED : MAX_SPEED) * input.throttle
           : REVERSE_SPEED * input.throttle);
@@ -131,7 +139,7 @@ export function driveSled(
           : input.boost
             ? BOOST_ACCEL
             : THREE.MathUtils.lerp(ACCEL, ACCEL_TOP, Math.abs(along / target));
-      along = moveTowards(along, target, rate * dt);
+      along = moveTowards(along, target, rate * scale * dt);
     } else {
       along *= Math.exp((-COAST_DRAG / grip) * dt);
     }

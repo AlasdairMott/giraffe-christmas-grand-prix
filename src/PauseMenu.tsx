@@ -1,3 +1,4 @@
+import { CLASSES, EngineClass, useEngineClass } from "./engineClass";
 import { canFullscreen, useIsFullscreen } from "./fullscreen";
 import { FILTERS, setGraphics, useGraphics } from "./graphics";
 import { LAPS, OPPONENTS, useRaceNote } from "./raceState";
@@ -21,6 +22,7 @@ export function PauseMenu({
   setView,
   racing,
   onReset,
+  onClass,
   onFullscreen,
   onReloadCity,
 }: {
@@ -28,6 +30,7 @@ export function PauseMenu({
   setView: (view: MenuView) => void;
   racing: boolean; // laps of a drawn loop, rather than driving freely
   onReset: () => void;
+  onClass: (engineClass: EngineClass) => void; // in a race, restarts it
   onFullscreen: () => void;
   onReloadCity?: () => void; // undefined while a reload is running
 }) {
@@ -45,6 +48,13 @@ export function PauseMenu({
           <button onClick={onReset}>
             {racing ? "Restart race" : "Back to start"}
           </button>
+          <p>Class</p>
+          <ClassChoice onPick={onClass} />
+          {racing && (
+            <p className="menu-note">
+              Picking another class restarts the race.
+            </p>
+          )}
           <button onClick={onReloadCity} disabled={!onReloadCity}>
             {onReloadCity ? "Reload city from Giraffe" : "Reloading city"}
           </button>
@@ -150,6 +160,28 @@ function buildStamp() {
   return import.meta.env.DEV
     ? `Dev server on ${__BUILD_COMMIT__}, started ${time}`
     : `Build ${__BUILD_COMMIT__}, ${time}`;
+}
+
+/** The engine classes side by side, the one chosen pressed (engineClass.ts). */
+export function ClassChoice({
+  onPick,
+}: {
+  onPick: (engineClass: EngineClass) => void; // only for another class
+}) {
+  const chosen = useEngineClass();
+  return (
+    <div className="menu-choice" role="group" aria-label="Class">
+      {CLASSES.map((option) => (
+        <button
+          key={option}
+          aria-pressed={option === chosen}
+          onClick={() => option !== chosen && onPick(option)}
+        >
+          {option}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 export function PauseButton({ onClick }: { onClick: () => void }) {

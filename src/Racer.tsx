@@ -33,7 +33,7 @@ import {
   inSlipstream,
   makeStreaks,
 } from "./slipstream";
-import { fly, SLEIGH_LANDING_BOOST, SLEIGH_SPEED } from "./sleigh";
+import { fly, SLEIGH_LANDING_BOOST, sleighSpeed } from "./sleigh";
 import { sparks, spray } from "./spray";
 
 export type RacerFrame = {
@@ -194,7 +194,7 @@ export function Racer({
           SPARK_CHARGING
         );
         sound.current?.update({
-          speed: SLEIGH_SPEED,
+          speed: sleighSpeed(),
           throttle: 1,
           surface: "road",
           grounded: false,
@@ -217,7 +217,7 @@ export function Racer({
           drift: 0,
           driftReady: false,
           flying: true,
-          speed: SLEIGH_SPEED,
+          speed: sleighSpeed(),
           dt,
         });
         return;

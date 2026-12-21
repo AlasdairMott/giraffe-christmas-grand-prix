@@ -27,9 +27,10 @@ import {
 import {
   DriveInput,
   IDLE,
-  MAX_SPEED,
   placeAt,
+  topSpeed,
 } from "./driving";
+import { pace } from "./engineClass";
 import { Racer } from "./Racer";
 import { findPads, Pad, padLine, setPads } from "./boostPads";
 import { Bunting, Span } from "./Decorations";
@@ -76,11 +77,9 @@ const STEER_GAIN = 2.5; // full lock when the target is ~23° off the nose
 const CORNER_SPEED = 12; // m/s
 // ...looking for bends this many seconds ahead at the current speed
 const BRAKE_TIME = 1;
-// Top speeds as a share of the player's top speed without boost, from the
-// front of the grid to the back. Boost comes from items and pads, for
-// everyone.
-const FASTEST = 1.1;
-const SLOWEST = 0.9;
+// Their top speeds, as shares of the player's without boost, come from the
+// engine class (pace in engineClass.ts), by place on the grid. Boost comes
+// from items and pads, for everyone.
 // Opponents' items. A boost waits for a road this straight; a snowball for
 // a sled nearly dead ahead, a candy cane for one anywhere in front, coal
 // for one close behind, a cracker for one close by. Held this long first,
@@ -121,7 +120,7 @@ type Opponent = {
   body: RefObject<RapierRigidBody>;
   color: string;
   name: string;
-  skill: number; // share of MAX_SPEED on a straight
+  rank: number; // place on the grid: 0 at the front, 1 at the back
   lane: number; // metres right of the centreline it keeps to
   weave: number; // metres it drifts either side of its lane
   seed: number; // where in the drift it starts
@@ -197,7 +196,7 @@ export function Race({
       Array.from({ length: OPPONENTS }, (_, i) => ({
         body: createRef<RapierRigidBody>(),
         ...PAINT[i % PAINT.length],
-        skill: FASTEST - ((FASTEST - SLOWEST) * i) / Math.max(1, OPPONENTS - 1),
+        rank: i / Math.max(1, OPPONENTS - 1),
         lane: (((i % 3) - 1) * edge) / 2,
         weave: edge / 3,
         seed: Math.random() * Math.PI * 2,
@@ -215,7 +214,7 @@ export function Race({
       body: playerBody,
       color: "",
       name: "",
-      skill: CRUISE,
+      rank: 0, // not used: it drives at CRUISE
       lane: 0,
       weave: 0,
       seed: 0,
@@ -504,7 +503,13 @@ export function Race({
     });
   });
 
-  const drive = (o: Opponent, body: RapierRigidBody, dt: number): DriveInput => {
+  // skill: its top speed on a straight, as a share of the player's
+  const drive = (
+    o: Opponent,
+    body: RapierRigidBody,
+    dt: number,
+    skill: number
+  ): DriveInput => {
     const c = clock.current;
     if (onGrid(c.phase) || !o.progress) return IDLE;
     const position = vec3(body.translation());
@@ -551,13 +556,14 @@ export function Race({
     for (let d = 4; d <= lookAhead + speed * BRAKE_TIME; d += 4) {
       bend = Math.max(bend, here.angleTo(loop.at(s + d).direction));
     }
+    const top = topSpeed();
     const wanted = THREE.MathUtils.lerp(
-      MAX_SPEED * o.skill,
+      top * skill,
       CORNER_SPEED,
       Math.min(bend / (Math.PI / 2), 1)
     );
     return {
-      throttle: wanted / MAX_SPEED,
+      throttle: wanted / top,
       steer,
       boost: false, // Racer boosts from the sled's items
       jump: false,
@@ -604,7 +610,7 @@ export function Race({
   useEffect(() => {
     autopilot.current = (body, dt) => {
       pilot.progress = playerProgress.current;
-      return drive(pilot, body, dt);
+      return drive(pilot, body, dt, CRUISE);
     };
     return () => (autopilot.current = undefined);
   });
@@ -618,7 +624,7 @@ export function Race({
           start={grid[i]}
           paused={paused}
           color={o.color}
-          input={(body, dt) => drive(o, body, dt)}
+          input={(body, dt) => drive(o, body, dt, pace(o.rank))}
         />
       ))}
       <FinishGate placement={gate} width={width} flash={flash} />

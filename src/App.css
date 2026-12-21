@@ -130,9 +130,29 @@ body,
   overflow-wrap: anywhere;
 }
 
+/* the engine class, above Start, as in the menus */
+.loading .menu-choice {
+  margin-top: 18px;
+}
+
+.loading .menu-choice button {
+  flex: 1;
+  padding: 8px 0;
+  border: none;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.12);
+  color: white;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.loading .menu-choice button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2px white;
+}
+
 .start-button {
   width: 100%;
-  margin-top: 18px;
+  margin-top: 8px;
   padding: 10px;
   border: none;
   border-radius: 6px;

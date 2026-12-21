@@ -14,6 +14,7 @@ import { Controls } from "./enums";
 import { toggleFullscreen } from "./fullscreen";
 import { CITY_STEPS, setStep, useLoading } from "./loading";
 import { MenuView, PauseButton, PauseMenu } from "./PauseMenu";
+import { setEngineClass } from "./engineClass";
 import { useRace } from "./raceState";
 import { Hud } from "./Hud";
 import { FOG_DENSITY, SKY, useCanvasDpr, useGraphics } from "./graphics";
@@ -167,6 +168,13 @@ function App({ started = false }: { started?: boolean }) {
           onReset={() => {
             restart();
             setMenu("closed");
+          }}
+          onClass={(engineClass) => {
+            setEngineClass(engineClass);
+            if (racing) {
+              restart();
+              setMenu("closed");
+            }
           }}
           onFullscreen={fullscreen}
           onReloadCity={

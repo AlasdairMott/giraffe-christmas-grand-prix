@@ -1,6 +1,7 @@
 import splash from "/splash.svg";
 import { useProgress } from "@react-three/drei";
 import { Suspense, cloneElement, useEffect, useState } from "react";
+import { setEngineClass } from "./engineClass";
 import {
   LABELS,
   STEPS,
@@ -11,6 +12,7 @@ import {
   requestModel,
   useLoading,
 } from "./loading";
+import { ClassChoice } from "./PauseMenu";
 
 const MARKS: Record<Status, string> = {
   pending: "○",
@@ -96,6 +98,7 @@ export default function Intro({ children }: { children: JSX.Element }) {
                 ))}
               </ol>
               {failed && <p className="loading-error">{loading.error}</p>}
+              <ClassChoice onPick={setEngineClass} />
               <button
                 className="start-button"
                 disabled={!canStart}

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Item, ITEM_NAMES, ITEMS, rouletteLeft, usePlayerItem } from "./items";
+import { setEngineClass } from "./engineClass";
 import { dots, useMinimapLoop } from "./minimap";
+import { ClassChoice } from "./PauseMenu";
 import { LAPS, useRace } from "./raceState";
 import { playRouletteStop, playRouletteTick } from "./sfx";
 
@@ -84,6 +86,7 @@ export function Hud({ onRestart }: { onRestart: () => void }) {
                 ))}
               </tbody>
             </table>
+            <ClassChoice onPick={setEngineClass} />
             <button className="primary" onClick={onRestart}>
               Race again
             </button>

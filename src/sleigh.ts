@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { speedScale } from "./engineClass";
 import type { Loop } from "./loop";
 
 // Santa's sleigh, the catch-up item, only for a sled far behind (see
@@ -8,7 +9,10 @@ import type { Loop } from "./loop";
 // track.
 
 export const SLEIGH_TIME = 4.5; // seconds from take-off to landing
-export const SLEIGH_SPEED = 45; // m/s along the track; boosting is 36
+// m/s along the track at 100cc, where boosting is 36; scaled with the
+// engine class like the sleds, so it stays faster than a boost
+const SLEIGH_SPEED = 45;
+export const sleighSpeed = () => SLEIGH_SPEED * speedScale();
 // After landing, a boost, so it doesn't slow straight down to top speed
 export const SLEIGH_LANDING_BOOST = 0.8; // seconds
 const HEIGHT = 2.5; // metres above the road, flying
@@ -37,7 +41,7 @@ export function takeOff(s: number, at: THREE.Vector3): Flight | undefined {
 export function fly(flight: Flight, dt: number) {
   if (!track || flight.time >= SLEIGH_TIME) return undefined;
   flight.time += dt;
-  flight.s += SLEIGH_SPEED * dt;
+  flight.s += sleighSpeed() * dt;
   // rising in and settling out, eased (smoothstep) so neither jolts
   const up = THREE.MathUtils.smoothstep(
     Math.min(flight.time, SLEIGH_TIME - flight.time),
@@ -50,7 +54,7 @@ export function fly(flight: Flight, dt: number) {
   const road = position.y;
   position.y += HEIGHT * up;
   const velocity = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)).multiplyScalar(
-    SLEIGH_SPEED
+    sleighSpeed()
   );
   return { position, yaw, velocity, road };
 }
