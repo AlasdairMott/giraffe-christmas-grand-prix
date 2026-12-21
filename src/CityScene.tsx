@@ -10,7 +10,7 @@ import {
   loader,
   processImportedGeometry,
 } from "./utils";
-import { rpc } from "@gi-nx/iframe-sdk";
+import { nextPaint, requestModel, setStep, Step } from "./loading";
 import { CityLayout, layoutCity } from "./layout";
 import { Trees } from "./Trees";
 
@@ -39,20 +39,34 @@ export const CityScene = ({
   };
 
   useEffect(() => {
-    rpc.invoke("getGltf").then((raw) => {
-      loader.parse(raw, "", (gltf) => {
+    // StrictMode runs this effect twice in dev; the first run stops at its
+    // next await and the second carries on (the model request is shared)
+    let cancelled = false;
+    (async () => {
+      const raw = await requestModel().catch(() => undefined);
+      if (cancelled || !raw) return; // a failed request is shown by the splash
+
+      let step: Step = "parse";
+      try {
+        setStep("parse", "active");
+        await nextPaint();
+        const gltf = await loader.parseAsync(raw, "");
+        if (cancelled) return;
         const meshes: THREE.Mesh[] = [];
         gltf.scene.traverse((child) => {
           if (isMesh(child)) {
             meshes.push(child);
           }
         });
-
         const group = new THREE.Group();
         group.add(...meshes);
-
         processImportedGeometry(group, textures);
+        setStep("parse", "done");
 
+        step = "layout";
+        setStep("layout", "active");
+        await nextPaint();
+        if (cancelled) return;
         // Move into the game world to lay things out on top of the city.
         // The JSX group below applies the same transform when React
         // re-parents the meshes into it.
@@ -60,12 +74,33 @@ export const CityScene = ({
         group.rotation.copy(CITY_ROTATION);
         group.updateMatrixWorld(true);
         const layout = layoutCity(meshes, NUMBER_OF_GIFTS);
+        setStep("layout", "done");
 
+        // the colliders are built when React mounts the city below; the
+        // effect after this one marks the step done
+        step = "physics";
+        setStep("physics", "active");
+        await nextPaint();
+        if (cancelled) return;
         setCity({ meshes, layout });
         onSpawn(layout.spawn);
-      });
-    });
+      } catch (e) {
+        setStep(step, "failed", e instanceof Error ? e.message : String(e));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  // Runs after the city's RigidBodies have mounted and built their
+  // colliders (children's effects run first); one more frame for the
+  // physics world to include them.
+  useEffect(() => {
+    if (city) {
+      requestAnimationFrame(() => setStep("physics", "done"));
+    }
+  }, [city]);
 
   const floorY = city?.layout.floorY ?? 0;
 

@@ -64,8 +64,87 @@ body,
   background: #300092;
 }
 
-.notready {
-  color: #606060;
+.loading {
+  width: min(360px, 80vw);
+  margin-top: 24px;
+  color: white;
+  font-size: 14px;
+}
+
+.loading-bar {
+  height: 3px;
+  margin-bottom: 14px;
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.loading-bar > div {
+  height: 100%;
+  background: white;
+  transition: width 0.3s;
+}
+
+.loading-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.loading-steps li {
+  display: grid;
+  grid-template-columns: 1.6em 1fr auto;
+  padding: 2px 0;
+}
+
+.loading-steps li.pending {
+  opacity: 0.4;
+}
+
+.loading-steps li.active > span:first-child {
+  animation: loading-pulse 0.8s ease-in-out infinite alternate;
+}
+
+.loading-steps li.failed {
+  color: #ffc2c2;
+}
+
+.loading-steps .detail {
+  opacity: 0.7;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes loading-pulse {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.3;
+  }
+}
+
+.loading-error {
+  margin: 8px 0 0;
+  color: #ffc2c2;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.start-button {
+  width: 100%;
+  margin-top: 18px;
+  padding: 10px;
+  border: none;
+  border-radius: 6px;
+  background: white;
+  color: #300092;
+  font-weight: 600;
+}
+
+.start-button:disabled {
+  background: rgba(255, 255, 255, 0.15);
+  color: rgba(255, 255, 255, 0.5);
+  cursor: default;
 }
 
 .clicked {

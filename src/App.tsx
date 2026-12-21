@@ -5,12 +5,14 @@ import {
   PositionalAudio,
   useKeyboardControls,
 } from "@react-three/drei";
-import { Canvas } from "@react-three/fiber";
+import { Canvas, useLoader } from "@react-three/fiber";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import "./App.css";
 import { PhysicsScene } from "./PhysicsScene";
 import Intro from "./Splash";
 import { Controls } from "./enums";
+import { setStep } from "./loading";
+import * as THREE from "three";
 
 export function WrappedApp() {
   const map = useMemo<KeyboardControlsEntry<Controls>[]>(
@@ -40,7 +42,7 @@ export function WrappedApp() {
   );
 }
 
-function App({ ready }: { ready?: boolean }) {
+function App({ started = false }: { started?: boolean }) {
   const [sub] = useKeyboardControls<Controls>();
   const [showSplash, setShowSplash] = useState(true);
 
@@ -71,17 +73,33 @@ function App({ ready }: { ready?: boolean }) {
         camera={{ position: [10, 12, 12], fov: 25 }}
         style={{ width: "100vw", height: "100vh", background: "#def5ff" }}
       >
-        {ready && (
-          <PositionalAudio autoplay url="/music.mp3" distance={100} loop />
-        )}
+        {/* Everything that loads sits in this one boundary, so its
+            children mount together once the last file arrives */}
         <Suspense fallback={null}>
           <PhysicsScene />
+          <Environment preset="forest" background={false} />
+          <Music playing={started} />
+          <AssetsLoaded />
         </Suspense>
-
-        <Environment preset="forest" background={false} />
       </Canvas>
     </>
   );
+}
+
+const MUSIC_URL = "/music.mp3";
+
+// Loads the music with the other assets, so starting doesn't wait on it;
+// PositionalAudio then finds it in useLoader's cache.
+function Music({ playing }: { playing: boolean }) {
+  useLoader(THREE.AudioLoader, MUSIC_URL);
+  return playing ? (
+    <PositionalAudio autoplay url={MUSIC_URL} distance={100} loop />
+  ) : null;
+}
+
+function AssetsLoaded() {
+  useEffect(() => setStep("assets", "done"), []);
+  return null;
 }
 
 export default WrappedApp;
