@@ -62,9 +62,8 @@ const GIFT_HEIGHT = 0.4;
 const TRACK_STEP = 2; // metres between track points
 const START_LINE_AT = 8; // metres along the track
 const TRACK_GIFT_SPACING = 12; // metres along the track between presents
-// In a race presents fill the boost meter and come back, so fewer: hitting
-// every one at racing speed keeps the boost going about three quarters of
-// the time.
+// In a race presents give items and come back, so fewer: about one every
+// two seconds at racing speed.
 const RACE_GIFT_SPACING = 40;
 // presents weave this far either side of the centreline, over this length
 const GIFT_WEAVE = 1.5;

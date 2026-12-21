@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef } from "react";
-import { BOOST_MAX, PRESENT_BOOST, useBoost } from "./boost";
+import { ITEM_NAMES, usePlayerItem } from "./items";
 import { dots, useMinimapLoop } from "./minimap";
 import { LAPS, useRace } from "./raceState";
 
 /**
- * Top left: lap and place in a race, and the boost meter. In a race, the
+ * Top left: lap and place in a race, and the item held. In a race, the
  * countdown, warnings, a map of the loop, and the result at the finish too.
  */
 export function Hud({ onRestart }: { onRestart: () => void }) {
@@ -23,7 +23,7 @@ export function Hud({ onRestart }: { onRestart: () => void }) {
             </div>
           </div>
         )}
-        <BoostMeter />
+        <ItemSlot />
       </div>
       {race.phase === "countdown" && race.countdown > 0 && (
         <div className="countdown">{race.countdown}</div>
@@ -54,18 +54,11 @@ export function Hud({ onRestart }: { onRestart: () => void }) {
   );
 }
 
-function BoostMeter() {
-  const full = useBoost();
+function ItemSlot() {
+  const item = usePlayerItem();
   return (
-    <div className="hud-panel hud-boost">
-      Boost
-      <div
-        className="boost-bar"
-        // a mark for each present's worth
-        style={{ "--chunk": `${(PRESENT_BOOST / BOOST_MAX) * 100}%` } as React.CSSProperties}
-      >
-        <div style={{ width: `${full * 100}%` }} />
-      </div>
+    <div className="hud-panel">
+      {item ? `${ITEM_NAMES[item]} (E)` : <span className="hud-empty">No item</span>}
     </div>
   );
 }

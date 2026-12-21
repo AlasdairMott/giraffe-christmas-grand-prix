@@ -8,7 +8,7 @@ const controls = (racing: boolean): [string, string][] => [
   ["W or ↑", "Forward"],
   ["S or ↓", "Brake, then reverse"],
   ["A D or ← →", "Steer"],
-  ["Shift", "Boost, while the meter lasts"],
+  ["E or Shift", "Use your item"],
   ["Space", "Jump"],
   ["R", racing ? "Back on the road" : "Back to start"],
   ["F", "Fullscreen"],
@@ -69,15 +69,18 @@ export function PauseMenu({
           {racing ? (
             <p>
               Race {LAPS} laps of the road you drew, against {OPPONENTS} other
-              sleds. Presents fill your boost meter, and come back after a
-              while. The other sleds collect them too. Off the road and in
-              the sea you go slower.
+              sleds. Drive through a present to get an item: a boost, a
+              snowball, a lump of coal to drop behind you, a candy cane that
+              chases the sled in front, or a cracker that spins out anyone
+              close by. You hold one at a time, and the other sleds use them
+              too. The red pads on the straights boost you. Off the road and
+              in the sea you go slower.
             </p>
           ) : (
             <p>
-              Drive around the city and collect the presents. Each one fills
-              your boost meter. Draw a road in Giraffe that ends where it
-              starts, reload, and you can race laps of it.
+              Drive around the city and collect the presents. Each one gives
+              you an item. Draw a road in Giraffe that ends where it starts,
+              reload, and you can race laps of it.
             </p>
           )}
           <dl className="controls">

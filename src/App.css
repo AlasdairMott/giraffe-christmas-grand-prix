@@ -327,36 +327,10 @@ a:hover {
   font-variant-numeric: tabular-nums;
 }
 
-.hud-boost {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.boost-bar {
-  position: relative;
-  width: 120px;
-  height: 8px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.2);
-  overflow: hidden;
-}
-
-.boost-bar > div {
-  height: 100%;
-  background: white;
-}
-
-/* gaps in the bar, one present apart */
-.boost-bar::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: repeating-linear-gradient(
-    to right,
-    transparent 0 calc(var(--chunk) - 2px),
-    #300092 calc(var(--chunk) - 2px) var(--chunk)
-  );
+/* the item slot with nothing in it */
+.hud-empty {
+  opacity: 0.6;
+  font-weight: 400;
 }
 
 .countdown {

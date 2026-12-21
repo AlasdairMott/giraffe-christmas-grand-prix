@@ -22,7 +22,6 @@ import {
 import { setRaceNote } from "./raceState";
 import { setGround } from "./ground";
 import { nextPaint, requestModel, setStep, Step } from "./loading";
-import { addBoost, PRESENT_BOOST } from "./boost";
 import { CityLayout, layoutCity, Placement, roundCorners } from "./layout";
 import type { RacerData } from "./Racer";
 import { makeRoadTexture } from "./roadTexture";
@@ -381,7 +380,7 @@ type Gift = {
 };
 
 // In a race, a present comes back this many seconds after it's taken, so
-// there are presents to fill the boost meter on every lap.
+// there are presents to collect on every lap.
 const PRESENT_RESPAWN = 15;
 
 const Gifts = ({
@@ -421,22 +420,17 @@ const Gifts = ({
             <CuboidCollider
               sensor
               onIntersectionEnter={({ other }) => {
-                // any sled collects: the player's goes in the HUD's meter,
-                // an opponent's in its own
+                // Any sled with no item collects it, and gets one. A sled
+                // that has one drives through and leaves it.
                 const owner = other.rigidBody?.userData as
                   | RacerData
                   | undefined;
                 if (owner?.player === undefined) return;
                 // two sleds can reach it in the same step
                 if (taken.current.has(gift.index)) return;
+                if (!owner.onPresent?.()) return;
                 taken.current.add(gift.index);
-
-                if (owner.player) {
-                  playPresent();
-                  addBoost(PRESENT_BOOST);
-                } else {
-                  owner.onPresent?.();
-                }
+                if (owner.player) playPresent();
                 setGiftLocations((giftLocations) =>
                   giftLocations.filter((g) => g.index !== gift.index)
                 );

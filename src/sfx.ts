@@ -142,11 +142,64 @@ export function playHit(strength: number, kind: "wall" | "sled") {
   }
 }
 
-/** Shift with an empty meter: a dull click, falling. */
-export function playBoostEmpty() {
+/** Using an item with none: a dull click, falling. */
+export function playEmpty() {
   const ctx = context();
   const t = ctx.currentTime;
   tone(ctx, t, "square", 180, 90, 0.12, 0.003, 0.09);
+}
+
+// Items. Each takes a level, 0 to 1, from levelAt: how loud it is where it
+// happens, heard from the camera.
+
+/**
+ * How loud something at p is, heard from the camera: 1 within SOUND_NEAR,
+ * then falling with distance as the sleds' own sounds do.
+ */
+export function levelAt(p: { x: number; y: number; z: number }) {
+  const ear = listener.getWorldPosition(new THREE.Vector3());
+  const distance = ear.distanceTo(new THREE.Vector3(p.x, p.y, p.z));
+  return Math.min(1, SOUND_NEAR / Math.max(distance, 1e-3));
+}
+
+/** A throw: a quick whoosh (band-passed noise) and a rising pluck. */
+export function playThrow(level: number) {
+  if (level < 0.03) return;
+  const ctx = context();
+  const t = ctx.currentTime;
+  burst(ctx, t, "bandpass", 1400, 0.35 * level, 0.02, 0.14);
+  tone(ctx, t, "triangle", 330, 660, 0.2 * level, 0.005, 0.1);
+}
+
+/** Coal dropped: a low thud. */
+export function playDrop(level: number) {
+  if (level < 0.03) return;
+  const ctx = context();
+  const t = ctx.currentTime;
+  tone(ctx, t, "sine", 140, 55, 0.5 * level, 0.004, 0.16);
+  burst(ctx, t, "lowpass", 500, 0.25 * level, 0.002, 0.08);
+}
+
+/** A cracker: a sharp crack over a low boom. */
+export function playCracker(level: number) {
+  if (level < 0.03) return;
+  const ctx = context();
+  const t = ctx.currentTime;
+  burst(ctx, t, "highpass", 1500, 0.8 * level, 0.002, 0.22);
+  tone(ctx, t, "square", 220, 50, 0.3 * level, 0.002, 0.18);
+  burst(ctx, t, "lowpass", 300, 0.6 * level, 0.005, 0.45);
+}
+
+/** Spun out: a falling, wobbling whistle and a scrape of snow. */
+export function playSpin(level: number) {
+  if (level < 0.03) return;
+  const ctx = context();
+  const t = ctx.currentTime;
+  for (let i = 0; i < 3; i++) {
+    const f = 700 - i * 160;
+    tone(ctx, t + i * 0.16, "triangle", f, f * 0.7, 0.25 * level, 0.01, 0.16);
+  }
+  burst(ctx, t, "lowpass", 900, 0.3 * level, 0.02, 0.6);
 }
 
 /** A hop: a quick rising tone over a puff of snow (low-passed noise). */
@@ -301,6 +354,9 @@ export function playCountdown(go: boolean) {
  * camera. Made with the context, which stays silent until the Start button.
  */
 export const listener = new THREE.AudioListener();
+// metres: a sound in the world is at full volume this close, then halves
+// with each doubling of the distance past it (the inverse distance model)
+export const SOUND_NEAR = 5;
 
 // Runners: the band of noise they make on each surface, Hz at top speed.
 // A scrape on the road, a lower crunch through snow, a wash through water.

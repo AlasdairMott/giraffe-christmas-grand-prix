@@ -5,7 +5,7 @@ export enum Controls {
   right = "right",
   jump = "jump",
   reset = "reset",
-  shift = "shift",
+  item = "item",
   o = "orbit",
   p = "debug",
   h = "help",

@@ -21,6 +21,7 @@ const AIR_STEER = 0.5; // fraction of turn rate while airborne
 const UPRIGHT_STIFFNESS = 25; // spring turning pitch and roll to the slope (level in the air)
 const UPRIGHT_DAMPING = 6;
 const JUMP_SPEED = 4; // m/s off the ground: ~0.8m high, ~0.8s in the air
+const SPIN_DRAG = 2.5; // spun out: speed × e^(-2.5t), 8% left after a second
 
 // The share of top speed each kind of ground allows, and how much faster
 // coasting slows the sled there. Off the road it's deep snow.
@@ -40,8 +41,12 @@ export type DriveInput = {
   // player's top speed, without boosting
   throttle: number;
   steer: number; // -1 right .. 1 left
-  boost: boolean;
+  boost: boolean; // set by Racer from the sled's items, not by the driver
   jump: boolean; // only acted on when on the ground
+  use: boolean; // use the item held: pressed this frame
+  // spun out by an item: turning at this many rad/s, sliding to a stop,
+  // whatever the rest says
+  spin?: number;
 };
 
 const moveTowards = (value: number, target: number, maxStep: number) =>
@@ -90,7 +95,11 @@ export function driveSled(
     let sideways = v.dot(side);
     const away = input.jump ? JUMP_SPEED : 0;
 
-    if (input.throttle !== 0) {
+    if (input.spin) {
+      // no grip: it slides on the way it was going while it turns
+      along *= Math.exp(-SPIN_DRAG * dt);
+      sideways *= Math.exp(-SPIN_DRAG * dt);
+    } else if (input.throttle !== 0) {
       const target =
         grip *
         (input.throttle > 0
@@ -103,7 +112,7 @@ export function driveSled(
     } else {
       along *= Math.exp((-COAST_DRAG / grip) * dt);
     }
-    sideways *= Math.exp(-GRIP * dt);
+    if (!input.spin) sideways *= Math.exp(-GRIP * dt);
 
     body.setLinvel(
       forward
@@ -120,7 +129,7 @@ export function driveSled(
     THREE.MathUtils.clamp(Math.abs(along) / FULL_STEER_SPEED, MIN_STEER, 1) *
     (along < -0.5 ? -1 : 1) *
     (ground ? 1 : AIR_STEER);
-  const yawRate = input.steer * TURN_RATE * steerScale;
+  const yawRate = input.spin ?? input.steer * TURN_RATE * steerScale;
 
   // sledUp × up is the axis that turns the sled onto the slope, scaled by
   // sin(angle between them)
@@ -139,6 +148,7 @@ export const IDLE: DriveInput = {
   steer: 0,
   boost: false,
   jump: false,
+  use: false,
 };
 
 /** Puts a sled at a placement, at rest and upright, facing its way. */

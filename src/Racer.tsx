@@ -7,12 +7,21 @@ import {
   RoundCuboidCollider,
   vec3,
 } from "@react-three/rapier";
-import { RefObject, useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import * as THREE from "three";
-import { DriveInput, driveSled, GROUND_SPEED } from "./driving";
+import { onPad, PAD_BOOST } from "./boostPads";
+import { DriveInput, driveSled, GROUND_SPEED, IDLE } from "./driving";
 import { Ground, groundAt, GroundSurface } from "./ground";
+import {
+  fireItem,
+  randomItem,
+  setPlayerItem,
+  SPIN_TIME,
+  sleds,
+  Sled as SledItems,
+} from "./items";
 import type { Placement } from "./layout";
-import { listener, SledSound } from "./sfx";
+import { listener, SledSound, SOUND_NEAR } from "./sfx";
 import { Sled } from "./Sled";
 import { spray } from "./spray";
 
@@ -29,40 +38,40 @@ export type RacerFrame = {
 // What a sled's body carries, for presents and collisions to read.
 export type RacerData = {
   player: boolean;
-  onPresent?: () => void; // a present was driven through
+  // a present was driven through: whether it was taken (only with no item)
+  onPresent?: () => boolean;
 };
 
 /**
  * One sled, driven by whatever `input` returns each frame: the keyboard for
- * the player, the race for the others. Handles the ground, driving, the
- * lean and the shadow; onFrame runs after, for the follow camera.
+ * the player, the race for the others. Handles the ground, driving, items
+ * (spinning out, boosting, using what it holds), the lean and the shadow;
+ * onFrame runs after, for the follow camera.
  *
  * The ground comes from a lookup by position (ground.ts), not from physics
  * contacts. On the ground the sled is held exactly on it; in the air,
  * physics flies it and it lands when it reaches the ground again.
  */
 export function Racer({
-  bodyRef,
+  sled,
   start,
   paused,
   input,
   onFrame,
   color,
-  player = false,
-  onPresent,
   onHit,
 }: {
-  bodyRef: RefObject<RapierRigidBody>;
+  sled: SledItems; // its body, and its items
   start: Placement; // where the body is created
   paused: boolean;
   input: (body: RapierRigidBody, dt: number) => DriveInput;
   onFrame?: (frame: RacerFrame) => void;
   color?: string; // the car's paint; the model's red if not given
-  player?: boolean;
-  onPresent?: () => void;
   // ran into something: how hard (m/s, see onCollisionEnter) and what
   onHit?: (speed: number, kind: "wall" | "sled") => void;
 }) {
+  const bodyRef = sled.body;
+  const { player, kit } = sled;
   const shadow = useRef<THREE.Group>(null);
   const lean = useRef<THREE.Group>(null);
   const giraffe = useRef<THREE.Mesh>(null);
@@ -99,6 +108,21 @@ export function Racer({
   }, []);
 
   useEffect(() => sound.current?.setMuted(paused), [paused]);
+
+  // in the world, for thrown things to hit
+  useEffect(() => {
+    sleds.add(sled);
+    return () => {
+      sleds.delete(sled);
+    };
+  }, [sled]);
+
+  const onPresent = () => {
+    if (kit.item) return false;
+    kit.item = randomItem();
+    if (player) setPlayerItem(kit.item);
+    return true;
+  };
 
   useFrame((_, delta) => {
     const body = bodyRef.current;
@@ -155,7 +179,20 @@ export function Racer({
     body.setTranslation(position, true);
     const ground = grounded.current ? under.normal : null;
 
-    const wanted = input(body, dt);
+    // Items: a sled that's been hit spins, whatever it's told; otherwise a
+    // pad or a boost item boosts it at full throttle.
+    let wanted = input(body, dt);
+    if (kit.spin > 0) {
+      kit.spin = Math.max(0, kit.spin - dt);
+      wanted = { ...IDLE, spin: SPIN_RATE };
+    } else {
+      if (grounded.current && onPad(position)) {
+        kit.boost = Math.max(kit.boost, PAD_BOOST);
+      }
+      const boost = kit.boost > 0;
+      if (boost) kit.boost = Math.max(0, kit.boost - dt);
+      wanted = { ...wanted, boost, throttle: boost ? 1 : wanted.throttle };
+    }
     // jump only from the ground; a press in the air is dropped, not saved
     const jump = wanted.jump && ground !== null;
     if (jump) {
@@ -163,9 +200,10 @@ export function Racer({
     }
     const grip = GROUND_SPEED[under.surface];
     const heading = driveSled(body, { ...wanted, jump }, ground, dt, grip);
-    const boosting = wanted.boost && wanted.throttle > 0;
+    const boosting = wanted.boost;
     const velocity = vec3(body.linvel());
     const speed = Math.hypot(velocity.x, velocity.z);
+    if (wanted.use) fireItem(sled, position, heading, velocity);
 
     sound.current?.update({
       speed,
@@ -336,9 +374,8 @@ const FLAME_CORE = flameMaterial("#ffffff", 0.9);
 
 // What's snow: driving on it throws spray
 const SNOW = new Set<GroundSurface>(["terrain", "floor"]);
-// metres: a sled's sound is at full volume this close, then halves with
-// each doubling of the distance past it (the inverse distance model)
-const SOUND_NEAR = 5;
+// one turn while spun out
+const SPIN_RATE = (2 * Math.PI) / SPIN_TIME;
 
 // The ground, jump timing and the collider. Metres unless noted.
 const STEP_UP = 0.5; // ground up to this far above the runners is driven onto

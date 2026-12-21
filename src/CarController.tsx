@@ -4,11 +4,18 @@ import {
   useKeyboardControls,
 } from "@react-three/drei";
 import { RapierRigidBody } from "@react-three/rapier";
-import { MutableRefObject, RefObject, useEffect, useRef, useState } from "react";
+import {
+  MutableRefObject,
+  RefObject,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
-import { resetBoost, spendBoost } from "./boost";
 import { Controls } from "./enums";
+import { emptyKit, newKit, setPlayerItem, Sled } from "./items";
 import type { Placement } from "./layout";
 import { getRace } from "./raceState";
 import { DriveInput, IDLE, MAX_SPEED, placeAt } from "./driving";
@@ -16,7 +23,7 @@ import type { Autopilot } from "./Race";
 import { Racer, RacerFrame } from "./Racer";
 import {
   listener,
-  playBoostEmpty,
+  playEmpty,
   playHit,
   playJump,
   setBoostSound,
@@ -48,12 +55,15 @@ export function CarController({
   const camera = useRef<THREE.PerspectiveCamera>(null);
   const orbit = useRef<OrbitControlsImpl>(null);
   const [isOrbit, setIsOrbit] = useState(false);
-  // set by the jump key, used (or dropped) on the next frame
+  // set by the jump and item keys, used (or dropped) on the next frame
   const jumpPressed = useRef(false);
+  const usePressed = useRef(false);
+  const sled = useMemo<Sled>(
+    () => ({ body: bodyRef, kit: newKit(), player: true }),
+    [bodyRef]
+  );
   // where the sled was last frame, to tell a respawn from driving
   const last = useRef<THREE.Vector3>();
-  // Shift and forward held last frame, so an empty meter clicks once a press
-  const triedBoost = useRef(false);
   const lastHit = useRef(0); // performance.now() of the last hit sound
   // how far round the sled the finish camera has swung, radians
   const swing = useRef(0);
@@ -70,27 +80,35 @@ export function CarController({
   const rescueRef = useRef(rescue);
   rescueRef.current = rescue;
 
+  // A new city or a restart also empties the item slot. R doesn't.
+  const clearKit = () => {
+    emptyKit(sled.kit);
+    setPlayerItem(undefined);
+  };
+  const clearKitRef = useRef(clearKit);
+  clearKitRef.current = clearKit;
+
   // The sled is created before the city arrives and would otherwise be left
   // wherever it fell: under terrain or inside a building.
-  // A new city or a restart also empties the boost meter. R doesn't.
   useEffect(() => {
     if (spawn) {
       respawnRef.current();
-      resetBoost();
+      clearKitRef.current();
     }
   }, [spawn]);
 
   useEffect(() => {
     if (resets > 0) {
       respawnRef.current();
-      resetBoost();
+      clearKitRef.current();
     }
   }, [resets]);
 
-  // A jump pressed during the pause shouldn't fire on resume. The boost
-  // sound is stopped by input() each frame, which doesn't run while paused.
+  // Keys pressed during the pause shouldn't fire on resume. The boost
+  // sound is set by follow() each frame, which doesn't run while paused.
   useEffect(() => {
     jumpPressed.current = false;
+    usePressed.current = false;
     if (paused) setBoostSound(false);
   }, [paused]);
 
@@ -129,6 +147,15 @@ export function CarController({
       ),
 
       sub(
+        (state) => state.item,
+        (pressed) => {
+          if (pressed) {
+            usePressed.current = true;
+          }
+        }
+      ),
+
+      sub(
         (state) => state.orbit,
         (pressed) => {
           if (pressed) {
@@ -142,39 +169,34 @@ export function CarController({
 
   const input = (body: RapierRigidBody, dt: number): DriveInput => {
     const jump = jumpPressed.current;
+    const use = usePressed.current;
     jumpPressed.current = false;
+    usePressed.current = false;
     // held on the grid until the countdown ends
     const { on, phase } = getRace();
     if (on && (phase === "waiting" || phase === "countdown")) {
-      setBoostSound(false);
       return IDLE;
     }
     // after the finish, the race drives
     if (on && phase === "finished" && autopilot?.current) {
-      setBoostSound(false);
       return autopilot.current(body, dt);
     }
+    if (use && !sled.kit.item) playEmpty();
     const keys = get();
-    const wanted: DriveInput = {
+    return {
       throttle: (keys.forward ? 1 : 0) - (keys.back ? 1 : 0),
       steer: (keys.left ? 1 : 0) - (keys.right ? 1 : 0),
-      boost: keys.shift,
+      boost: false, // Racer boosts from the sled's items
       jump,
+      use,
     };
-    // Shift spends the meter, only while driving forwards and while it lasts
-    const trying = wanted.boost && wanted.throttle > 0;
-    const boost = trying && spendBoost(dt);
-    if (trying && !triedBoost.current && !boost) playBoostEmpty();
-    triedBoost.current = trying;
-    const velocity = body.linvel();
-    setBoostSound(boost, Math.hypot(velocity.x, velocity.z));
-    return { ...wanted, boost };
   };
 
   // follow from behind using heading only, so the camera doesn't roll
   // or pitch when the sled tips over a ramp
   const follow = ({ position, heading, jumped, boosting, speed, dt }: RacerFrame) => {
     if (jumped) playJump();
+    setBoostSound(boosting, speed);
     // moved further than driving could: a respawn. Cut to it rather than
     // flying the camera there through the buildings.
     const cut =
@@ -232,7 +254,7 @@ export function CarController({
         />
       )}
       <Racer
-        bodyRef={bodyRef}
+        sled={sled}
         start={DEFAULT_SPAWN}
         paused={paused}
         input={input}
@@ -243,7 +265,6 @@ export function CarController({
           lastHit.current = now;
           playHit(Math.min(speed / HIT_FULL, 1), kind);
         }}
-        player
       />
     </>
   );

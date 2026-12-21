@@ -30,7 +30,7 @@ export function WrappedApp() {
       { name: Controls.right, keys: ["ArrowRight", "KeyD"] },
       { name: Controls.jump, keys: ["Space"] },
       { name: Controls.reset, keys: ["KeyR"] },
-      { name: Controls.shift, keys: ["Shift"] },
+      { name: Controls.item, keys: ["KeyE", "Shift"] },
       { name: Controls.o, keys: ["KeyO"] },
       { name: Controls.p, keys: ["KeyP"] },
       { name: Controls.h, keys: ["KeyH"] },

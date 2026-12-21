@@ -23,14 +23,21 @@ import {
   startProgress,
 } from "./raceState";
 import {
-  BOOST_SPEED,
   DriveInput,
   IDLE,
   MAX_SPEED,
   placeAt,
 } from "./driving";
 import { Racer } from "./Racer";
-import { BOOST_MAX, PRESENT_BOOST } from "./boost";
+import { findPads, Pad, setPads } from "./boostPads";
+import {
+  around,
+  clearItems,
+  CRACKER_RADIUS,
+  emptyKit,
+  Kit,
+  newKit,
+} from "./items";
 import { dots, setMinimap } from "./minimap";
 import { playCountdown, playFinish, playLap } from "./sfx";
 
@@ -58,11 +65,17 @@ const CORNER_SPEED = 12; // m/s
 // ...looking for bends this many seconds ahead at the current speed
 const BRAKE_TIME = 1;
 // Top speeds as a share of the player's top speed without boost, from the
-// front of the grid to the back. Everyone's boost comes from presents.
+// front of the grid to the back. Boost comes from items and pads, for
+// everyone.
 const FASTEST = 1.1;
 const SLOWEST = 0.9;
-// Opponents boost on roads this straight, while their meter lasts
+// Opponents' items. A boost waits for a road this straight; a snowball for
+// a sled nearly dead ahead, a candy cane for one anywhere in front, coal
+// for one close behind, a cracker for one close by. Held this long first,
+// and used anyway after GIVE_UP.
 const BOOST_BEND = 0.25; // rad, ~15°, of turn in the road ahead
+const THINK_TIME = 0.5; // s
+const GIVE_UP = 10; // s
 // The player's sled after the finish, driving itself round
 const CRUISE = 0.75; // share of top speed
 // Warnings: moving backwards along the road this fast, or this far past its
@@ -87,7 +100,9 @@ type Opponent = {
   progress?: Progress;
   finishedAt?: number; // race time, seconds
   trouble: number; // seconds stuck or lost so far
-  charge: number; // seconds of boost in its meter
+  kit: Kit;
+  player: false;
+  held: number; // seconds it's held its item
 };
 
 type Clock = {
@@ -151,7 +166,9 @@ export function Race({
         weave: edge / 3,
         seed: Math.random() * Math.PI * 2,
         trouble: 0,
-        charge: 0,
+        kit: newKit(),
+        player: false as const,
+        held: 0,
       })),
     [edge]
   );
@@ -166,7 +183,9 @@ export function Race({
       weave: 0,
       seed: 0,
       trouble: 0,
-      charge: 0,
+      kit: newKit(), // not used: the player's own is used
+      player: false,
+      held: 0,
     }),
     [playerBody]
   );
@@ -179,16 +198,27 @@ export function Race({
   useEffect(() => {
     clock.current = startClock();
     playerProgress.current = undefined;
+    clearItems();
     opponents.forEach((o, i) => {
       o.progress = undefined;
       o.finishedAt = undefined;
       o.trouble = 0;
-      o.charge = 0;
+      emptyKit(o.kit);
+      o.held = 0;
       if (o.body.current) placeAt(o.body.current, grid[i]);
     });
   }, [round, opponents, grid, playerProgress]);
 
   useEffect(() => () => setRace(NO_RACE), []);
+
+  const pads = useMemo(() => findPads(loop, width), [loop, width]);
+  useEffect(() => {
+    setPads(pads);
+    return () => {
+      setPads([]);
+      clearItems();
+    };
+  }, [pads]);
 
   // the map: the loop, and a dot for each sled, the player's drawn last (on top)
   useEffect(() => {
@@ -351,22 +381,50 @@ export function Race({
     for (let d = 4; d <= lookAhead + speed * BRAKE_TIME; d += 4) {
       bend = Math.max(bend, here.angleTo(loop.at(s + d).direction));
     }
-    // boost on a straight, while the meter lasts
-    const boost = bend < BOOST_BEND && o.charge > 0;
-    if (boost) o.charge = Math.max(0, o.charge - dt);
-    const wanted = boost
-      ? BOOST_SPEED
-      : THREE.MathUtils.lerp(
-          MAX_SPEED * o.skill,
-          CORNER_SPEED,
-          Math.min(bend / (Math.PI / 2), 1)
-        );
+    const wanted = THREE.MathUtils.lerp(
+      MAX_SPEED * o.skill,
+      CORNER_SPEED,
+      Math.min(bend / (Math.PI / 2), 1)
+    );
     return {
-      throttle: wanted / (boost ? BOOST_SPEED : MAX_SPEED),
+      throttle: wanted / MAX_SPEED,
       steer,
-      boost,
+      boost: false, // Racer boosts from the sled's items
       jump: false,
+      use: decide(o, position, nose.setY(0).normalize(), bend, dt),
     };
+  };
+
+  // whether an opponent uses its item now (see BOOST_BEND)
+  const decide = (
+    o: Opponent,
+    position: THREE.Vector3,
+    heading: THREE.Vector3,
+    bend: number,
+    dt: number
+  ) => {
+    if (!o.kit.item) {
+      o.held = 0;
+      return false;
+    }
+    o.held += dt;
+    if (o.held < THINK_TIME) return false;
+    const others = around(o, position, heading);
+    const near = (range: number, bearing: (angle: number) => boolean) =>
+      others.some((s) => s.distance < range && bearing(Math.abs(s.angle)));
+    const giveUp = o.held > GIVE_UP;
+    switch (o.kit.item) {
+      case "boost":
+        return bend < BOOST_BEND;
+      case "snowball":
+        return near(40, (a) => a < 0.12) || giveUp; // within ~7°
+      case "candy-cane":
+        return near(60, (a) => a < 1) || giveUp;
+      case "coal":
+        return near(15, (a) => a > 2.6) || giveUp; // within ~30° of behind
+      case "cracker":
+        return near(CRACKER_RADIUS - 1, () => true) || giveUp;
+    }
   };
 
   // after the finish, the player's sled cruises round on its own
@@ -383,17 +441,75 @@ export function Race({
       {opponents.map((o, i) => (
         <Racer
           key={i}
-          bodyRef={o.body}
+          sled={o}
           start={grid[i]}
           paused={paused}
           color={o.color}
           input={(body, dt) => drive(o, body, dt)}
-          onPresent={() => (o.charge = Math.min(BOOST_MAX, o.charge + PRESENT_BOOST))}
         />
       ))}
       <FinishGate placement={gate} width={width} flash={flash} />
+      <BoostPads pads={pads} />
     </>
   );
+}
+
+const PAD_LIFT = 0.04; // metres above the road
+const PAD_SCROLL = 1.5; // chevrons a second
+
+/** The boost pads: red with white chevrons running forwards along them. */
+function BoostPads({ pads }: { pads: Pad[] }) {
+  const texture = useMemo(chevrons, []);
+  useEffect(() => () => texture.dispose(), [texture]);
+  // texture v runs backwards along the pad (see chevrons), so this moves
+  // them forwards
+  useFrame((_, delta) => {
+    texture.offset.y = (texture.offset.y + PAD_SCROLL * delta) % 1;
+  });
+  return (
+    <>
+      {pads.map(({ centre, direction, pitch, width, length }, i) => (
+        <group
+          key={i}
+          position={[centre.x, centre.y + PAD_LIFT, centre.z]}
+          // yaw along the road, then nose up by its pitch
+          rotation={[-pitch, Math.atan2(direction.x, direction.z), 0, "YXZ"]}
+        >
+          <mesh rotation-x={-Math.PI / 2}>
+            <planeGeometry args={[width, length]} />
+            <meshBasicMaterial
+              map={texture}
+              polygonOffset
+              polygonOffsetFactor={-2}
+            />
+          </mesh>
+        </group>
+      ))}
+    </>
+  );
+}
+
+// One white chevron on red, pointing down the canvas. Laid flat, the
+// canvas's bottom faces forward. Two to a pad.
+function chevrons() {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#d42a2a";
+  ctx.fillRect(0, 0, 64, 64);
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 12;
+  ctx.beginPath();
+  ctx.moveTo(6, 14);
+  ctx.lineTo(32, 44);
+  ctx.lineTo(58, 14);
+  ctx.stroke();
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(1, 2);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  return texture;
 }
 
 // the player's dot on the map: the sled model's own red
