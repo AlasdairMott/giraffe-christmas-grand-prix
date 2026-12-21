@@ -70,7 +70,14 @@ export function processImportedGeometry(
     (box.max.x - box.min.x) * (box.max.y - box.min.y);
   const siteFootprint = footprint(new THREE.Box3().setFromObject(group));
 
-  const counts = { building: 0, road: 0, terrain: 0, instanced: 0, flipped: 0 };
+  const counts = {
+    building: 0,
+    road: 0,
+    terrain: 0,
+    instanced: 0,
+    flipped: 0,
+    mirrored: 0,
+  };
   const flipped = new Set<THREE.BufferGeometry>();
 
   group.traverse((child) => {
@@ -104,6 +111,7 @@ export function processImportedGeometry(
         mesh.geometry.computeVertexNormals();
         flipped.add(mesh.geometry);
       }
+      if (mesh.matrix.determinant() < 0) counts.mirrored++;
 
       const share =
         footprint(new THREE.Box3().setFromObject(mesh)) / siteFootprint;
@@ -162,7 +170,13 @@ function setPlanUvs(geometry: THREE.BufferGeometry, tilesPerUnit: number) {
 
 export type Trimesh = { vertices: Float32Array; indices: Uint32Array };
 
-/** A mesh's triangles in world space, for a physics collider. */
+/**
+ * A mesh's triangles in world space, for a physics collider. A mirrored
+ * transform turns each triangle to face the other way in the world; three.js
+ * makes up for that when drawing, so the collider swaps two corners of each
+ * triangle to match. Without the swap the edge-fixed trimesh blocks from below
+ * only and the sled falls through a mirrored terrain it can see.
+ */
 export function worldTrimesh(mesh: THREE.Mesh): Trimesh {
   mesh.updateWorldMatrix(true, false);
   const position = mesh.geometry.getAttribute("position");
@@ -178,6 +192,13 @@ export function worldTrimesh(mesh: THREE.Mesh): Trimesh {
   const indices = index
     ? Uint32Array.from(index.array)
     : Uint32Array.from({ length: position.count }, (_, i) => i);
+  if (mesh.matrixWorld.determinant() < 0) {
+    for (let i = 0; i + 2 < indices.length; i += 3) {
+      const b = indices[i + 1];
+      indices[i + 1] = indices[i + 2];
+      indices[i + 2] = b;
+    }
+  }
   return { vertices, indices };
 }
 
@@ -187,8 +208,12 @@ export function worldTrimesh(mesh: THREE.Mesh): Trimesh {
  * the volume of the tetrahedron from a point p to the triangle, which is
  * positive when the faces point away from p. With p below the mesh (the
  * model is z-up), that holds for closed buildings, buildings with no floor,
- * and terrain alike. Uses the mesh's own transform, so a mirrored node
- * counts as inside out, as it would once placed in the world.
+ * and terrain alike.
+ *
+ * Judged the way three.js draws the mesh: three keeps a mirrored mesh (a
+ * transform with a negative determinant) showing the side its triangles face
+ * before the mirror, so the mirror's own flip is undone here. Rapier does not
+ * do that; worldTrimesh handles the mirror for the collider.
  */
 function isInsideOut(mesh: THREE.Mesh) {
   mesh.updateMatrix();
@@ -210,7 +235,7 @@ function isInsideOut(mesh: THREE.Mesh) {
   for (let i = 0; i + 2 < count; i += 3) {
     volume += corner(i).dot(corner(i + 1).cross(corner(i + 2)));
   }
-  return volume < 0;
+  return volume * Math.sign(mesh.matrix.determinant()) < 0;
 }
 
 /** Swaps the 2nd and 3rd corner of every triangle, turning it to face the other way. */
