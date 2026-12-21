@@ -1,6 +1,6 @@
 import { Plane, useTexture } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
-import { CuboidCollider, RigidBody, useRapier } from "@react-three/rapier";
+import { CuboidCollider, useRapier } from "@react-three/rapier";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import {
@@ -20,6 +20,7 @@ import {
   toGamePlan,
 } from "./giraffe";
 import { setRaceNote } from "./raceState";
+import { setGround } from "./ground";
 import { nextPaint, requestModel, setStep, Step } from "./loading";
 import { addBoost, PRESENT_BOOST } from "./boost";
 import { CityLayout, layoutCity, Placement, roundCorners } from "./layout";
@@ -138,11 +139,11 @@ export const CityScene = ({
         setStep("physics", "active");
         await nextPaint();
         if (cancelled) return;
+        // buildings are walls to physics; the ground is looked up instead
         const colliders = meshes
-          .filter((mesh) =>
-            ["building", "terrain"].includes(mesh.userData.surface)
-          )
+          .filter((mesh) => mesh.userData.surface === "building")
           .map(worldTrimesh);
+        setGround(layout.surface, layout.ramps.map(rampMesh), layout.floorY);
         setCity({ meshes, layout, colliders });
         onLayout(layout);
       } catch (e) {
@@ -199,40 +200,30 @@ export const CityScene = ({
           )}
         </>
       )}
-      <RigidBody type="fixed" colliders={false}>
-        {/* A 20m-deep slab with its top at the floor, not a hull of the flat
-            plane. Physics steps by frame time (up to 0.5s at once), so on a
-            slow frame the falling sled moves metres in one step and passes
-            straight through a zero-thickness floor. */}
-        <CuboidCollider
-          args={[500, 10, 500]}
-          position={[0, floorY - 10, 0]}
-          friction={0.5}
-          restitution={0.5}
-        />
-        <Plane
+      {/* no collider: the floor is the ground's fallback (ground.ts) */}
+      <Plane
           position={[0, floorY, 0]}
           rotation={[-Math.PI / 2, 0, 0]}
           castShadow={false}
           receiveShadow={false}
           args={[FLOOR_SIZE, FLOOR_SIZE]}
         >
-          <meshStandardMaterial
-            polygonOffset
-            polygonOffsetFactor={10}
-            map={floorSnow}
-          />
-        </Plane>
-      </RigidBody>
+        <meshStandardMaterial
+          polygonOffset
+          polygonOffsetFactor={10}
+          map={floorSnow}
+        />
+      </Plane>
     </>
   );
 };
 
 /**
- * Fixed triangle-mesh colliders for buildings and terrain. Roads get none
- * (they lie on the floor or the terrain), and nor do instanced meshes: the
- * auto collider used their base geometry at the origin, not each instance,
- * which left an invisible obstacle where nothing is drawn.
+ * Fixed triangle-mesh colliders for buildings, as walls. Terrain and roads
+ * get none: the sleds stand on the ground lookup (ground.ts). Nor do
+ * instanced meshes: the auto collider used their base geometry at the
+ * origin, not each instance, which left an invisible obstacle where nothing
+ * is drawn.
  *
  * FIX_INTERNAL_EDGES: a body sliding across a triangle mesh can catch on the
  * edges shared between triangles, as if each were a tiny step, and get
@@ -335,26 +326,32 @@ function createWedge(width: number, length: number, height: number) {
   }).translate(-length / 2, 0, -width / 2);
 }
 
+// No colliders: the ramps are part of the ground lookup (ground.ts), and a
+// sled that runs into the back or sides is turned away there (Racer).
 const Ramps = ({ ramps }: { ramps: CityLayout["ramps"] }) => (
   <>
     {ramps.map((ramp, i) => (
-      <RigidBody
+      <mesh
         key={i}
-        type="fixed"
-        colliders="hull"
+        geometry={RAMP_GEOMETRY}
+        material={RAMP_MATERIAL}
         position={ramp.position}
         rotation={[0, ramp.yaw, 0]}
-      >
-        <mesh
-          geometry={RAMP_GEOMETRY}
-          material={RAMP_MATERIAL}
-          castShadow
-          receiveShadow
-        />
-      </RigidBody>
+        castShadow
+        receiveShadow
+      />
     ))}
   </>
 );
+
+// a ramp as an unrendered mesh in the world, for the ground lookup
+function rampMesh({ position, yaw }: CityLayout["ramps"][number]) {
+  const mesh = new THREE.Mesh(RAMP_GEOMETRY);
+  mesh.position.copy(position);
+  mesh.rotation.y = yaw;
+  mesh.updateMatrixWorld(true);
+  return mesh;
+}
 
 type Gift = {
   color: string;

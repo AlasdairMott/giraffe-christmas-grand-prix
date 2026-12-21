@@ -5,12 +5,12 @@ import {
   RapierRigidBody,
   RigidBody,
   RoundCuboidCollider,
-  useRapier,
   vec3,
 } from "@react-three/rapier";
 import { RefObject, useRef } from "react";
 import * as THREE from "three";
 import { DriveInput, driveSled } from "./driving";
+import { groundAt } from "./ground";
 import type { Placement } from "./layout";
 import { Sled } from "./Sled";
 
@@ -24,8 +24,12 @@ export type RacerFrame = {
 
 /**
  * One sled, driven by whatever `input` returns each frame: the keyboard for
- * the player, the race for the others. Handles the ground check, driving,
- * the lean and the shadow; onFrame runs after, for the follow camera.
+ * the player, the race for the others. Handles the ground, driving, the
+ * lean and the shadow; onFrame runs after, for the follow camera.
+ *
+ * The ground comes from a lookup by position (ground.ts), not from physics
+ * contacts. On the ground the sled is held exactly on it; in the air,
+ * physics flies it and it lands when it reaches the ground again.
  */
 export function Racer({
   bodyRef,
@@ -49,10 +53,11 @@ export function Racer({
   const giraffe = useRef<THREE.Mesh>(null);
   const giraffeLean = useRef({ angle: 0, velocity: 0 });
   // seconds left in which the ground is ignored, so the jump isn't undone
-  // while the sled is still within GROUND_CLEARANCE of where it left
+  // while the sled is still within STICK of where it left
   const jumpLock = useRef(0);
-
-  const { world, rapier } = useRapier();
+  const grounded = useRef(false);
+  // where the sled was last frame
+  const last = useRef<THREE.Vector3>();
 
   useFrame((_, delta) => {
     const body = bodyRef.current;
@@ -62,31 +67,52 @@ export function Racer({
     // a long frame (tab switch, loading) would overshoot the upright spring
     const dt = Math.min(delta, 1 / 20);
 
-    // One ray down. On the ground if it hits just below the runners on
-    // something no steeper than MIN_GROUND_NORMAL_Y allows; the hit normal
-    // is the slope to drive along, and the hit height is where the shadow goes.
     const position = vec3(body.translation());
-    const ray = new rapier.Ray(
-      { x: position.x, y: position.y + 0.25, z: position.z },
-      { x: 0, y: -1, z: 0 }
-    );
-    const hit = world.castRayAndGetNormal(
-      ray,
-      SHADOW_RAY_LENGTH,
-      true,
-      rapier.QueryFilterFlags.EXCLUDE_SENSORS,
-      undefined,
-      undefined,
-      body
-    );
+
+    // Run into something too tall to step onto that has no collider of its
+    // own (a ramp's back or sides): back to where it was last frame, keeping
+    // only the speed along the obstacle, so it slides off.
+    const previous = last.current;
+    if (
+      previous &&
+      previous.distanceTo(position) < TELEPORT &&
+      inTheWay(position) &&
+      !inTheWay(previous)
+    ) {
+      const away = awayFrom(position, previous);
+      const velocity = vec3(body.linvel());
+      const into = velocity.x * away.x + velocity.z * away.z;
+      if (into < 0) {
+        velocity.x -= into * away.x;
+        velocity.z -= into * away.z;
+        body.setLinvel(velocity, true);
+      }
+      position.copy(previous);
+    }
+
+    // The ground: the highest surface at most STEP_UP above the runners, so
+    // a kerb or the foot of a ramp is driven up onto.
     jumpLock.current = Math.max(0, jumpLock.current - dt);
-    const ground =
-      hit !== null &&
-      hit.timeOfImpact <= 0.25 + GROUND_CLEARANCE &&
-      hit.normal.y >= MIN_GROUND_NORMAL_Y &&
-      jumpLock.current === 0
-        ? new THREE.Vector3(hit.normal.x, hit.normal.y, hit.normal.z)
-        : null;
+    const under = groundAt(position.x, position.z, position.y + STEP_UP);
+    const height = position.y - under.y; // of the runners above it
+    grounded.current =
+      jumpLock.current === 0 &&
+      under.normal.y >= MIN_GROUND_NORMAL_Y &&
+      height <= (grounded.current ? STICK : LAND);
+    // On the ground the sled rides exactly on it. Sunk into ground that's
+    // too steep to drive on, it's lifted out and slides.
+    if (grounded.current || height < 0) {
+      position.y = under.y;
+      if (!grounded.current) {
+        const velocity = vec3(body.linvel());
+        const into = velocity.dot(under.normal);
+        if (into < 0) {
+          body.setLinvel(velocity.addScaledVector(under.normal, -into), true);
+        }
+      }
+    }
+    body.setTranslation(position, true);
+    const ground = grounded.current ? under.normal : null;
 
     const wanted = input(body, dt);
     // jump only from the ground; a press in the air is dropped, not saved
@@ -119,15 +145,10 @@ export function Racer({
       giraffe.current.rotation.z = g.angle;
     }
 
-    // shadow on whatever is below; hidden if nothing is in range
-    if (shadow.current) {
-      shadow.current.visible = hit !== null;
-      if (hit) {
-        const groundY = position.y + 0.25 - hit.timeOfImpact;
-        shadow.current.position.set(position.x, groundY + 0.01, position.z);
-      }
-    }
+    // shadow on whatever is below
+    shadow.current?.position.set(position.x, under.y + 0.01, position.z);
 
+    last.current = position.clone();
     onFrame?.({ body, position, heading, jumped: jump, dt });
   });
 
@@ -135,12 +156,11 @@ export function Racer({
     <>
       <RigidBody
         colliders={false}
-        // grip and drag come from driveSled; contact friction would add an
-        // unknown extra drag on top, and Min stops the ground's 0.5 averaging in
+        // grip and drag come from driveSled; friction against a wall or
+        // another sled would add an unknown drag on top
         friction={0}
         frictionCombineRule={CoefficientCombineRule.Min}
-        // no bounce off anything: the floor's 0.5 averaged in made every
-        // landing a hop
+        // no bounce off walls or other sleds
         restitution={0}
         restitutionCombineRule={CoefficientCombineRule.Min}
         ref={bodyRef}
@@ -150,9 +170,9 @@ export function Racer({
         rotation={[0, start.yaw, 0]}
         angularDamping={0.9}
         // Continuous collision detection: sweeps the sled's motion between
-        // steps. Terrain and buildings are zero-thickness triangle meshes, and
-        // a step can be up to 0.5s (the long frame while the city's colliders
-        // are built, a tab switch), which is enough to fall or drive through.
+        // steps. Buildings are zero-thickness triangle meshes, and a step can
+        // be up to 0.5s (the long frame while the city's colliders are built,
+        // a tab switch), which is enough to drive through one.
         ccd
         userData={{ player }}
       >
@@ -160,9 +180,9 @@ export function Racer({
         <group ref={lean}>
           <Sled scale={0.2} giraffeRef={giraffe} color={color} />
         </group>
-        {/* A box with rounded edges, the size of the old hull (0.55 × 0.39 ×
-            1.31m, bottom at the runners). Sharp corners caught on every
-            seam and kerb; rounded ones ride up over small steps. */}
+        {/* For walls, trees and the other sleds; the ground is looked up.
+            A box with rounded edges, the size of the old hull (0.55 × 0.39 ×
+            1.31m, bottom at the runners), so it glances off corners. */}
         <RoundCuboidCollider
           args={[
             0.275 - SLED_ROUNDING,
@@ -185,12 +205,34 @@ export function Racer({
   );
 }
 
-// Ground check, jump timing and the collider.
-const GROUND_CLEARANCE = 0.15; // ray length below the runners that still counts as grounded
-const MIN_GROUND_NORMAL_Y = 0.6; // steeper than ~53° is a wall, not ground
+// The ground, jump timing and the collider. Metres unless noted.
+const STEP_UP = 0.5; // ground up to this far above the runners is driven onto
+// Held down onto ground up to this far below, so crests and kerbs don't
+// launch the sled; a ramp's lip or a drop further than this does.
+const STICK = 0.3;
+const LAND = 0.02; // in the air, lands this close above the ground (or in it)
+const MIN_GROUND_NORMAL_Y = 0.6; // steeper than ~53° is slid down, not driven
 const JUMP_LOCK = 0.15; // s; by then the sled is ~0.5m up
-const SLED_ROUNDING = 0.12; // m, radius of the collider's edges
-const SHADOW_RAY_LENGTH = 50;
+const SLED_ROUNDING = 0.12; // radius of the collider's edges
+// Ground rising past STEP_UP within this height of the runners is in the way
+const BODY_HEIGHT = 2;
+const PROBE = 0.5; // how far round to look for which way an obstacle faces
+const TELEPORT = 10; // moved further in a frame: placed, not driven
+
+// Whether ground too tall to step onto is in the sled's way at p.
+const inTheWay = (p: THREE.Vector3) =>
+  groundAt(p.x, p.z, p.y + BODY_HEIGHT).y > p.y + STEP_UP;
+
+// Unit vector on the ground plane pointing away from the obstacle at p,
+// down the slope of the heights round it; back towards `from` if they're
+// level.
+function awayFrom(p: THREE.Vector3, from: THREE.Vector3) {
+  const h = (dx: number, dz: number) =>
+    groundAt(p.x + dx, p.z + dz, p.y + BODY_HEIGHT).y;
+  const away = new THREE.Vector3(h(-PROBE, 0) - h(PROBE, 0), 0, h(0, -PROBE) - h(0, PROBE));
+  if (away.lengthSq() < 1e-6) away.subVectors(from, p).setY(0);
+  return away.normalize();
+}
 
 // Lean (visual only). Full lock at 24 m/s is about 58 m/s² sideways.
 const MAX_LEAN = 0.4; // rad, ~23°

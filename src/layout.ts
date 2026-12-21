@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { Loop } from "./loop";
 import { LAPS, OPPONENTS, onCourse } from "./raceState";
-import { topSurface } from "./topSurface";
+import { Top, topSurface } from "./topSurface";
 import type { Surface } from "./utils";
 
 // Everything here is in game-world units (y-up, after SCALE), and is worked
@@ -25,6 +25,9 @@ export type RaceCourse = {
 
 export type CityLayout = {
   floorY: number; // height of the snow floor under everything
+  // the city's highest surface at (x, z), no higher than `below`: what the
+  // sleds stand on (with the ramps and the floor, in ground.ts)
+  surface: (x: number, z: number, below?: number) => Top | undefined;
   spawn: Placement;
   trees: Tree[];
   ramps: Ramp[];
@@ -227,7 +230,17 @@ export function layoutCity(
     gifts.push(new THREE.Vector3(x, hit.y + GIFT_HEIGHT, z));
   }
 
-  return { floorY, spawn, trees, ramps, gifts, track, course, raceNote };
+  return {
+    floorY,
+    surface: highest,
+    spawn,
+    trees,
+    ramps,
+    gifts,
+    track,
+    course,
+    raceNote,
+  };
 }
 
 function layTrack(

@@ -40,8 +40,8 @@ const moveTowards = (value: number, target: number, maxStep: number) =>
  * - sideways speed decays exponentially (grip), so the sled goes where it points
  * - yaw rate is set directly from steering, so there is no spin to build up
  * - on the ground, these happen in the ground's plane, so the sled follows
- *   slopes; speed away from the ground is removed, so seams and bumps can't
- *   launch it (leaving a ramp's lip still does: the ray stops finding ground)
+ *   slopes; speed into or away from the ground is removed (Racer holds the
+ *   sled on it), except a jump's
  * - a damped spring rotates pitch and roll towards the ground's slope, or
  *   level in the air
  * Falling is left to physics, so ramps, jumps and gravity still work.
@@ -73,9 +73,7 @@ export function driveSled(
 
   if (ground) {
     let sideways = v.dot(side);
-    // keep falling into the ground (gravity settles the sled) but not
-    // rising off it, unless jumping
-    const away = input.jump ? JUMP_SPEED : Math.min(v.dot(up), 0);
+    const away = input.jump ? JUMP_SPEED : 0;
 
     if (input.throttle !== 0) {
       const target =

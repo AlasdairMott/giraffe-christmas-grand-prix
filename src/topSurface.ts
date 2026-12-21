@@ -1,15 +1,20 @@
 import * as THREE from "three";
 import type { Surface } from "./utils";
 
-export type Top = { y: number; surface: Surface };
+export type Top = {
+  y: number;
+  surface: Surface;
+  normal: THREE.Vector3; // of the triangle, facing up
+};
 
 // Aim for about this many cells along the site's longer side.
 const CELLS_ACROSS = 256;
 const MIN_CELL = 2; // metres
 
 /**
- * Answers "what is the highest surface at (x, z)?", which is all the layout
- * needs: it only ever drops rays straight down.
+ * Answers "what is the highest surface at (x, z)?", optionally "...no higher
+ * than `below`?". The layout drops things from the sky with it, and the
+ * sleds stand on it (see ground.ts).
  *
  * A uniform grid over the plan (x, z). Each triangle, in world space, is
  * listed in every cell its plan bounding box touches (stored flat, as
@@ -105,12 +110,13 @@ export function topSurface(meshes: THREE.Mesh[], box: THREE.Box3) {
     forEachCell(t, (i) => (members[filled[i]++] = t));
   }
 
-  return (x: number, z: number): Top | undefined => {
+  return (x: number, z: number, below = Infinity): Top | undefined => {
     if (x < box.min.x || x > box.max.x || z < box.min.z || z > box.max.z) {
       return undefined;
     }
     const i = row(z) * nx + column(x);
-    let best: Top | undefined;
+    let bestY = -Infinity;
+    let best = -1; // the triangle
     for (let m = start[i]; m < start[i + 1]; m++) {
       const t = members[m];
       const o = t * 9;
@@ -124,11 +130,27 @@ export function topSurface(meshes: THREE.Mesh[], box: THREE.Box3) {
       const wc = 1 - wa - wb;
       if (wa < 0 || wb < 0 || wc < 0) continue;
       const y = wa * ay + wb * by + wc * cy;
-      if (!best || y > best.y) {
-        best = { y, surface: surfaces[t] };
+      if (y > bestY && y <= below) {
+        bestY = y;
+        best = t;
       }
     }
-    return best;
+    if (best < 0) return undefined;
+    // (b - a) × (c - a), turned to face up: facing is ignored above
+    const o = best * 9;
+    const e1 = new THREE.Vector3(
+      corners[o + 3] - corners[o],
+      corners[o + 4] - corners[o + 1],
+      corners[o + 5] - corners[o + 2]
+    );
+    const e2 = new THREE.Vector3(
+      corners[o + 6] - corners[o],
+      corners[o + 7] - corners[o + 1],
+      corners[o + 8] - corners[o + 2]
+    );
+    const normal = e1.cross(e2).normalize();
+    if (normal.y < 0) normal.negate();
+    return { y: bestY, surface: surfaces[best], normal };
   };
 }
 
