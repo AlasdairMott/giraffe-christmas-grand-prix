@@ -32,6 +32,7 @@ import {
 } from "./driving";
 import { Racer } from "./Racer";
 import { findPads, Pad, padLine, setPads } from "./boostPads";
+import { Bunting, Span } from "./Decorations";
 import {
   around,
   clearItems,
@@ -100,6 +101,7 @@ const STUCK_SPEED = 2; // m/s
 const LOST_DISTANCE = 8; // metres past the road's edge
 const RESCUE_TIME = 2.5; // s
 const GO_TIME = 1; // s that "Go" stays up
+const BUNTING_OUT = 1.2; // metres past the road's edge
 // The share of opponents that get a rocket start (see CarController)
 const ROCKET_CHANCE = 0.3;
 // The music on the last lap: a whole tone up, so 12% faster
@@ -281,6 +283,20 @@ export function Race({
   );
 
   const pads = useMemo(() => findPads(loop, width), [loop, width]);
+  // bunting over the start line and each pad, on a pole BUNTING_OUT past
+  // either edge of the road
+  const bunting = useMemo(
+    () =>
+      [0, ...pads.map((pad) => pad.s)].map((s): Span => {
+        const side = (right: number) => {
+          const { position } = loop.placement(s, right);
+          return position.setY(groundAt(position.x, position.z, position.y + 2).y);
+        };
+        const out = width / 2 + BUNTING_OUT;
+        return { left: side(-out), right: side(out) };
+      }),
+    [loop, pads, width]
+  );
   useEffect(() => {
     setPads(pads);
     setSleighTrack(loop);
@@ -607,6 +623,7 @@ export function Race({
       ))}
       <FinishGate placement={gate} width={width} flash={flash} />
       <BoostPads pads={pads} />
+      <Bunting spans={bunting} />
     </>
   );
 }

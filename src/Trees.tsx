@@ -253,7 +253,7 @@ export const Trees = ({ trees }: { trees: Tree[] }) => {
   );
 };
 
-const TreeInstances = ({
+export const TreeInstances = ({
   geometry,
   material,
   trees,

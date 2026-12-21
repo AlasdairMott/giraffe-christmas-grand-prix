@@ -10,6 +10,7 @@ import type { Surface } from "./utils";
 // yaw turns about y; 0 faces +z
 export type Placement = { position: THREE.Vector3; yaw: number };
 export type Tree = Placement & { scale: number };
+export type Cane = Tree; // a candy cane: a Tree's placing, a different model
 export type Ramp = Placement;
 // the drawn road the presents follow: its centreline on the ground, start to
 // end (for a loop, not repeating the start)
@@ -31,6 +32,11 @@ export type CityLayout = {
   surface: (x: number, z: number, below?: number) => Top | undefined;
   spawn: Placement;
   trees: Tree[];
+  // candy canes scattered over open snow like the trees, and rows of them
+  // along the outside of the race's bends, in race order, with lights
+  // strung between neighbours (see Decorations)
+  canes: Cane[];
+  cornerRows: Cane[][];
   ramps: Ramp[];
   gifts: THREE.Vector3[];
   track?: Track;
@@ -72,6 +78,21 @@ const MAX_GIFT_ROW = 4;
 const GIFT_WEAVE = 1.5;
 const GIFT_WEAVE_LENGTH = 60;
 const TRACK_CLEARANCE = 8; // metres: no trees or ramps this close to the track
+// Candy canes, scattered as the trees are, kept CANE_CLEARANCE from them
+// and the ramps, and this many times the model's 2.9m tall
+const CANE_SPACING = 40; // metres
+const MAX_CANE_SPOTS = 1000;
+const CANE_CLEARANCE = 4; // metres
+const CANE_SCALE = [1.4, 2.1];
+// Rows of canes along the outside of the race's bends. A bend is where the
+// road turns more than BEND_TURN over BEND_WINDOW; its row runs BEND_LEAD
+// past either end, a cane every CORNER_GAP, CORNER_OUT past the road's edge.
+const BEND_TURN = 0.5; // rad, ~30°
+const BEND_WINDOW = 20; // metres
+const BEND_LEAD = 8; // metres
+const CORNER_GAP = 7; // metres
+const CORNER_OUT = 1.5; // metres
+const CORNER_SCALE = 1; // 2.9m tall
 
 // A road whose ends are this close is a loop, and becomes a race course.
 const LOOP_GAP = 15; // metres
@@ -233,6 +254,23 @@ export function layoutCity(
     }
   }
 
+  // Candy canes: scattered like the trees, and along the race's bends
+  const placed = [...trees, ...ramps].map(({ position }) => position);
+  const clear = (x: number, z: number) =>
+    placed.every((p) => (p.x - x) ** 2 + (p.z - z) ** 2 >= CANE_CLEARANCE ** 2);
+  const canes: Cane[] = [];
+  for (const [x, z] of spots(box, 1, CANE_SPACING, MAX_CANE_SPOTS)) {
+    const hit = probe(x, z);
+    if (hit.surface !== "terrain" && hit.surface !== "floor") continue;
+    if (nearTrack(x, z) || !clear(x, z)) continue;
+    canes.push({
+      position: new THREE.Vector3(x, hit.y - 0.1, z),
+      yaw: Math.random() * Math.PI * 2,
+      scale: THREE.MathUtils.randFloat(CANE_SCALE[0], CANE_SCALE[1]),
+    });
+  }
+  const cornerRows = course ? bendRows(course.loop, course.width, probe, clear) : [];
+
   // Gifts: along the track if there is one, else anywhere you can drive
   // over the central half of the site.
   const giftSpots = track
@@ -258,12 +296,87 @@ export function layoutCity(
     surface: highest,
     spawn,
     trees,
+    canes,
+    cornerRows,
     ramps,
     gifts,
     track,
     course,
     raceNote,
   };
+}
+
+/**
+ * Rows of canes along the outside of a loop's bends. Every 2m, the road's
+ * turn over the BEND_WINDOW around that point; runs of points turning
+ * more than BEND_TURN the same way are bends (joined across the start).
+ * Each row starts BEND_LEAD before its bend and ends BEND_LEAD after,
+ * with a cane every CORNER_GAP, its hook leaning over the road. A cane
+ * that would stand on a building, in the sea, near another stretch of the
+ * road, or by a tree or ramp is left out, and the row breaks there.
+ */
+function bendRows(
+  loop: Loop,
+  width: number,
+  probe: (x: number, z: number) => Hit,
+  clear: (x: number, z: number) => boolean
+): Cane[][] {
+  const STEP = 2;
+  const yawAt = (s: number) => {
+    const { direction } = loop.at(s);
+    return Math.atan2(direction.x, direction.z);
+  };
+  const runs: { start: number; end: number; way: number }[] = [];
+  for (let s = 0; s < loop.length; s += STEP) {
+    let turn = yawAt(s + BEND_WINDOW / 2) - yawAt(s - BEND_WINDOW / 2);
+    turn -= 2 * Math.PI * Math.round(turn / (2 * Math.PI));
+    // left (the yaw growing) is +1
+    const way = Math.abs(turn) > BEND_TURN ? Math.sign(turn) : 0;
+    const last = runs[runs.length - 1];
+    if (way && last?.way === way && last.end === s - STEP) last.end = s;
+    else if (way) runs.push({ start: s, end: s, way });
+  }
+  // a bend across the start line: the last run carries on into the first
+  const first = runs[0];
+  const last = runs[runs.length - 1];
+  if (
+    runs.length > 1 &&
+    first.start === 0 &&
+    last.way === first.way &&
+    last.end + STEP >= loop.length
+  ) {
+    last.end = loop.length + first.end;
+    runs.shift();
+  }
+
+  const out = width / 2 + CORNER_OUT;
+  const rows: Cane[][] = [];
+  for (const { start, end, way } of runs) {
+    let row: Cane[] = [];
+    for (let s = start - BEND_LEAD; s <= end + BEND_LEAD; s += CORNER_GAP) {
+      // a left turn's outside is on the right
+      const { position } = loop.placement(s, -way * out);
+      const hit = probe(position.x, position.z);
+      const keep =
+        (hit.surface === "terrain" || hit.surface === "floor" || hit.surface === "road") &&
+        loop.nearest(position).distance > width / 2 + 1 &&
+        clear(position.x, position.z);
+      if (!keep) {
+        if (row.length) rows.push(row);
+        row = [];
+        continue;
+      }
+      // the hook (the model's +x) towards the centreline
+      const centre = loop.at(s).position;
+      row.push({
+        position: position.setY(hit.y - 0.05),
+        yaw: Math.atan2(-(centre.z - position.z), centre.x - position.x),
+        scale: CORNER_SCALE,
+      });
+    }
+    if (row.length) rows.push(row);
+  }
+  return rows;
 }
 
 function layTrack(

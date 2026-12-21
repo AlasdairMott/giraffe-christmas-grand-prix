@@ -27,6 +27,7 @@ import type { RacerData } from "./Racer";
 import { makeRoadTexture } from "./roadTexture";
 import { playPresent } from "./sfx";
 import { Trees } from "./Trees";
+import { Canes, Garlands } from "./Decorations";
 
 export const SCALE = 15;
 // Giraffe models are z-up; the game is y-up
@@ -181,6 +182,12 @@ export const CityScene = ({
     }
   }, [city]);
 
+  // the scattered canes and the rows along the bends, drawn as one lot
+  const canes = useMemo(
+    () => (city ? [...city.layout.canes, ...city.layout.cornerRows.flat()] : []),
+    [city]
+  );
+
   const floorY = city?.layout.floorY ?? 0;
   const waterY = city?.layout.waterY;
 
@@ -195,6 +202,8 @@ export const CityScene = ({
           </group>
           <CityColliders shapes={city.colliders} />
           <Trees trees={city.layout.trees} />
+          <Canes canes={canes} />
+          <Garlands rows={city.layout.cornerRows} />
           <Ramps ramps={city.layout.ramps} />
           <Gifts
             key={round}
