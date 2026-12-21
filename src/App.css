@@ -163,3 +163,101 @@ a:hover {
   text-decoration: underline;
   color: inherit;
 }
+
+.pause-button {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 8px;
+  background: rgba(48, 0, 146, 0.85);
+  color: white;
+}
+
+.menu-backdrop {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(20, 0, 60, 0.45);
+}
+
+.menu {
+  width: min(300px, 80vw);
+  padding: 20px 24px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-radius: 10px;
+  background: #300092;
+  color: white;
+  font-size: 14px;
+}
+
+.menu h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.menu p {
+  margin: 0 0 4px;
+}
+
+.menu button {
+  width: 100%;
+  padding: 10px;
+  border: none;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.12);
+  color: white;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.menu button:not(.primary):hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.menu button.primary {
+  background: white;
+  color: #300092;
+}
+
+.menu button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.menu .menu-note {
+  margin: 0;
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+.controls {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 16px;
+  margin: 0 0 8px;
+}
+
+.controls div {
+  display: contents;
+}
+
+.controls dt {
+  font-weight: 600;
+}
+
+.controls dd {
+  margin: 0;
+  opacity: 0.8;
+}

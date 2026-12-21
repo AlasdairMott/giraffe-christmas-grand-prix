@@ -22,7 +22,15 @@ import { Sled } from "./Sled";
 
 const DEFAULT_SPAWN = new THREE.Vector3(0, 3, 0);
 
-export function CarController({ spawn }: { spawn?: THREE.Vector3 }) {
+export function CarController({
+  spawn,
+  paused = false,
+  resets = 0,
+}: {
+  spawn?: THREE.Vector3;
+  paused?: boolean;
+  resets?: number; // each change sends the sled back to the start
+}) {
   const [sub, get] = useKeyboardControls<Controls>();
   const rigidBody = useRef<RapierRigidBody>(null);
   const camera = useRef<THREE.PerspectiveCamera>(null);
@@ -67,6 +75,12 @@ export function CarController({ spawn }: { spawn?: THREE.Vector3 }) {
   }, [spawn]);
 
   useEffect(() => {
+    if (resets > 0) {
+      respawnRef.current();
+    }
+  }, [resets]);
+
+  useEffect(() => {
     // each sub returns an unsubscribe; without them, every re-run of this
     // effect (and StrictMode's double run) stacks another handler
     const unsubscribes = [
@@ -104,7 +118,9 @@ export function CarController({ spawn }: { spawn?: THREE.Vector3 }) {
 
   useFrame((_, delta) => {
     const body = rigidBody.current;
-    if (!body) {
+    if (!body || paused) {
+      // a jump pressed during the pause shouldn't fire on resume
+      jumpPressed.current = false;
       return;
     }
     // a long frame (tab switch, loading) would overshoot the upright spring

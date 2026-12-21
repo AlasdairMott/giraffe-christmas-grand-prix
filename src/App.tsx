@@ -6,12 +6,14 @@ import {
   useKeyboardControls,
 } from "@react-three/drei";
 import { Canvas, useLoader } from "@react-three/fiber";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
 import { PhysicsScene } from "./PhysicsScene";
 import Intro from "./Splash";
 import { Controls } from "./enums";
+import { toggleFullscreen } from "./fullscreen";
 import { setStep } from "./loading";
+import { MenuView, PauseButton, PauseMenu } from "./PauseMenu";
 import * as THREE from "three";
 
 export function WrappedApp() {
@@ -44,27 +46,61 @@ export function WrappedApp() {
 
 function App({ started = false }: { started?: boolean }) {
   const [sub] = useKeyboardControls<Controls>();
-  const [showSplash, setShowSplash] = useState(true);
+  const [menu, setMenu] = useState<MenuView>("closed");
+  const paused = menu !== "closed";
+  // bumped to send the sled back to the start
+  const [resets, setResets] = useState(0);
+  // set while our own toggle is leaving fullscreen, so that doesn't pause
+  const leavingFullscreen = useRef(false);
+
+  const fullscreen = () => {
+    leavingFullscreen.current = document.fullscreenElement !== null;
+    toggleFullscreen();
+  };
+  const fullscreenRef = useRef(fullscreen);
+  fullscreenRef.current = fullscreen;
 
   useEffect(() => {
-    sub(
-      (state) => state.help,
-      (pressed) => {
-        if (pressed) {
-          setShowSplash(!showSplash);
-        }
+    if (!started) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      // in fullscreen the browser uses Escape to leave it, and the page
+      // usually never sees the key; onFullscreenChange pauses instead
+      if (event.key === "Escape" && !event.repeat && !document.fullscreenElement) {
+        setMenu((view) => (view === "closed" ? "pause" : "closed"));
       }
-    );
-    sub(
-      (state) => state.fullscreen,
-      (pressed) => {
-        if (pressed) {
-          console.log("fullscreen");
-          document.body.requestFullscreen();
-        }
+    };
+    const onFullscreenChange = () => {
+      if (!document.fullscreenElement && !leavingFullscreen.current) {
+        setMenu((view) => (view === "closed" ? "pause" : view));
       }
-    );
-  }, [showSplash, sub]);
+      leavingFullscreen.current = false;
+    };
+    window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    const unsubscribes = [
+      sub(
+        (state) => state.help,
+        (pressed) => {
+          if (pressed) {
+            setMenu((view) => (view === "help" ? "closed" : "help"));
+          }
+        }
+      ),
+      sub(
+        (state) => state.fullscreen,
+        (pressed) => {
+          if (pressed) {
+            fullscreenRef.current();
+          }
+        }
+      ),
+    ];
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
+      unsubscribes.forEach((unsubscribe) => unsubscribe());
+    };
+  }, [started, sub]);
 
   return (
     <>
@@ -76,12 +112,24 @@ function App({ started = false }: { started?: boolean }) {
         {/* Everything that loads sits in this one boundary, so its
             children mount together once the last file arrives */}
         <Suspense fallback={null}>
-          <PhysicsScene />
+          <PhysicsScene paused={paused} resets={resets} />
           <Environment preset="forest" background={false} />
           <Music playing={started} />
           <AssetsLoaded />
         </Suspense>
       </Canvas>
+      {started && !paused && <PauseButton onClick={() => setMenu("pause")} />}
+      {paused && (
+        <PauseMenu
+          view={menu}
+          setView={setMenu}
+          onReset={() => {
+            setResets((n) => n + 1);
+            setMenu("closed");
+          }}
+          onFullscreen={fullscreen}
+        />
+      )}
     </>
   );
 }
