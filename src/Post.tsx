@@ -4,8 +4,8 @@ import * as THREE from "three";
 import { Filter, SKY, useGraphics } from "./graphics";
 
 // Post-processing. The scene renders into a target the size of the canvas,
-// then one pass over the screen tone maps it, puts the sky behind it,
-// darkens the corners, and maps each pixel onto a small palette with
+// then one pass over the screen tone maps it, fogs it, puts the sky behind
+// it, darkens the corners, and maps each pixel onto a small palette with
 // ordered dithering. With a palette on, App has the canvas draw 240 or 480
 // rows and the browser scales them up without smoothing, so this pass runs
 // once per big pixel.
@@ -86,10 +86,18 @@ function Pass({ filter, vignette }: { filter: Filter; vignette: boolean }) {
       new THREE.WebGLRenderTarget(1, 1, {
         type: THREE.HalfFloatType,
         samples: pixelated ? 0 : 4,
+        // for the fog
+        depthTexture: new THREE.DepthTexture(1, 1),
       }),
     [pixelated]
   );
-  useEffect(() => () => target.dispose(), [target]);
+  useEffect(
+    () => () => {
+      target.depthTexture?.dispose();
+      target.dispose();
+    },
+    [target]
+  );
 
   const pass = useMemo(() => {
     const vectors = () =>
@@ -97,6 +105,10 @@ function Pass({ filter, vignette }: { filter: Filter; vignette: boolean }) {
     const material = new THREE.ShaderMaterial({
       uniforms: {
         image: { value: null },
+        depth: { value: null },
+        near: { value: 0.1 },
+        far: { value: 1000 },
+        fogDensity: { value: 0 },
         sky: { value: srgb(SKY) },
         vignette: { value: 0 },
         count: { value: 0 },
@@ -139,10 +151,24 @@ function Pass({ filter, vignette }: { filter: Filter; vignette: boolean }) {
     if (target.width !== size.x || target.height !== size.y) {
       target.setSize(size.x, size.y);
     }
+    // Three mixes fog in after tone mapping when it draws to the screen,
+    // but it doesn't tone map into a target, so its fog would be tone
+    // mapped here and come out greyer than the sky. This pass fogs from
+    // the depth instead, after tone mapping, the same way.
+    const fog = scene.fog;
+    scene.fog = null;
     gl.setRenderTarget(target);
     gl.render(scene, camera);
     gl.setRenderTarget(null);
-    pass.quad.material.uniforms.image.value = target.texture;
+    scene.fog = fog;
+    const uniforms = pass.quad.material.uniforms;
+    uniforms.image.value = target.texture;
+    uniforms.depth.value = target.depthTexture;
+    uniforms.fogDensity.value = fog instanceof THREE.FogExp2 ? fog.density : 0;
+    if (camera instanceof THREE.PerspectiveCamera) {
+      uniforms.near.value = camera.near;
+      uniforms.far.value = camera.far;
+    }
     gl.render(pass.scene, pass.camera);
   }, 1);
 
@@ -180,6 +206,10 @@ void main() {
 
 const FRAGMENT = /* glsl */ `
 uniform sampler2D image; // the scene in linear light, alpha where drawn
+uniform sampler2D depth;
+uniform float near; // the camera's
+uniform float far;
+uniform float fogDensity; // three's FogExp2, 0 for none
 uniform vec3 sky; // display colour behind the scene
 uniform float vignette;
 uniform int count; // palette size, 0 for none
@@ -189,6 +219,8 @@ varying vec2 vUv;
 
 // three's tone mapping functions; ACES Filmic is R3F's default
 #include <tonemapping_pars_fragment>
+// perspectiveDepthToViewZ
+#include <packing>
 
 vec3 oklab(vec3 linear) {
   vec3 lms = mat3(
@@ -219,6 +251,10 @@ void main() {
   // premultiplied by its alpha; show it as the canvas would over the sky
   vec3 colour = texel.a > 0.0 ? texel.rgb / texel.a : vec3(0.0);
   colour = sRGBTransferOETF(vec4(ACESFilmicToneMapping(colour), 1.0)).rgb;
+  // as three's fog_fragment: by distance along the view, towards the sky
+  float distance = -perspectiveDepthToViewZ(texture2D(depth, vUv).x, near, far);
+  float fog = 1.0 - exp(-fogDensity * fogDensity * distance * distance);
+  colour = mix(colour, sky, fog);
   colour = mix(sky, colour, texel.a);
 
   // 0 in the middle, 1 in a corner

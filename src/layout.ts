@@ -87,9 +87,10 @@ const DEFAULT_ROAD_WIDTH = 6; // when the track isn't over road meshes
 type Hit = { y: number; surface: Surface | "floor" | "water" };
 
 // Terrain is drawn at its height above sea level, so the sea is at y = 0.
-// It's drawn this high, to cover the terrain's flat noise at sea level,
-// which floods any land lower than this as well.
-const SEA_LEVEL = 1; // metres
+// It's drawn this high, to cover Mapbox's elevation data being out by a
+// few metres along the coast. It floods any land lower than this as well,
+// roads included.
+const SEA_LEVEL = 3; // metres
 
 /**
  * roads: the drawn roads, in game units.

@@ -15,6 +15,10 @@ export const FILTERS: Filter[] = ["off", "32", "16"];
 export const FILTER_LINES = { "32": 480, "16": 240 };
 // What the canvas sits on, showing through wherever nothing is drawn
 export const SKY = "#def5ff";
+// Distance fog, towards the sky's colour: exponential squared (three's
+// FogExp2), so ~15% at 100 units, half at ~210, and the far edge of the
+// snow floor (500 out) gone.
+export const FOG_DENSITY = 0.004;
 
 const KEY = "graphics";
 const DEFAULT: Graphics = { filter: "off", vignette: false };

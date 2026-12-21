@@ -17,7 +17,7 @@ import { CITY_STEPS, setStep, useLoading } from "./loading";
 import { MenuView, PauseButton, PauseMenu } from "./PauseMenu";
 import { useRace } from "./raceState";
 import { Hud } from "./Hud";
-import { SKY, useCanvasDpr, useGraphics } from "./graphics";
+import { FOG_DENSITY, SKY, useCanvasDpr, useGraphics } from "./graphics";
 import { Post } from "./Post";
 import * as THREE from "three";
 
@@ -134,6 +134,9 @@ function App({ started = false }: { started?: boolean }) {
           imageRendering: filter === "off" ? "auto" : "pixelated",
         }}
       >
+        {/* Mixed in after tone mapping, so it fades to exactly the sky;
+            Post does the same itself when it's on */}
+        <fogExp2 attach="fog" args={[SKY, FOG_DENSITY]} />
         {/* Everything that loads sits in this one boundary, so its
             children mount together once the last file arrives */}
         <Suspense fallback={null}>

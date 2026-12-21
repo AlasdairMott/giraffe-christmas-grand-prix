@@ -10,7 +10,7 @@ import {
 import { RefObject, useRef } from "react";
 import * as THREE from "three";
 import { DriveInput, driveSled, GROUND_SPEED } from "./driving";
-import { groundAt } from "./ground";
+import { Ground, groundAt } from "./ground";
 import type { Placement } from "./layout";
 import { Sled } from "./Sled";
 
@@ -105,9 +105,9 @@ export function Racer({
     }
 
     // The ground: the highest surface at most STEP_UP above the runners, so
-    // a kerb or the foot of a ramp is driven up onto.
+    // a kerb or the foot of a ramp is driven up onto; smoothed (see rideOn).
     jumpLock.current = Math.max(0, jumpLock.current - dt);
-    const under = groundAt(position.x, position.z, position.y + STEP_UP);
+    const under = rideOn(position.x, position.z, position.y + STEP_UP);
     const height = position.y - under.y; // of the runners above it
     grounded.current =
       jumpLock.current === 0 &&
@@ -302,6 +302,54 @@ const SLED_ROUNDING = 0.12; // radius of the collider's edges
 const BODY_HEIGHT = 2;
 const PROBE = 0.5; // how far round to look for which way an obstacle faces
 const TELEPORT = 10; // moved further in a frame: placed, not driven
+
+// Riding the ground. The terrain is Giraffe's mesh of the elevation data,
+// to within 0.1m, so it has the data's noise: facets a few metres across
+// with creases between them. Ridden exactly, each crease is a jolt.
+const FOOTPRINT = 1; // metres either side of the middle the ground is averaged over
+const SINK = 0.05; // metres the sled can ride below the ground drawn under its middle
+
+/**
+ * The ground as a sled rides it: the mean height of five points, under its
+ * middle and FOOTPRINT either side along x and z, so it glides across the
+ * creases rather than jolting at each. It never sinks more than SINK into
+ * the ground drawn under its middle, and bridges dips narrower than the
+ * footprint, as runners do. The normal is the slope across the same points
+ * (central differences).
+ *
+ * Exact on and next to a ramp, so a ramp's lip drops away and launches the
+ * sled. Buildings beside the sled aren't ground to average with: a point
+ * on one counts as the slope under the middle carried on.
+ */
+function rideOn(x: number, z: number, below: number): Ground {
+  const middle = groundAt(x, z, below);
+  if (middle.surface === "ramp") return middle;
+  const n = middle.normal;
+  let ramp = false;
+  const at = (dx: number, dz: number) => {
+    // a slope up to 45° from the middle still counts as ground
+    const g = groundAt(x + dx, z + dz, below + FOOTPRINT);
+    if (g.surface === "ramp") ramp = true;
+    return g.surface === "building" && middle.surface !== "building"
+      ? middle.y - (n.x * dx + n.z * dz) / n.y
+      : g.y;
+  };
+  const east = at(FOOTPRINT, 0);
+  const west = at(-FOOTPRINT, 0);
+  const south = at(0, FOOTPRINT);
+  const north = at(0, -FOOTPRINT);
+  if (ramp) return middle;
+  const mean = (middle.y + east + west + south + north) / 5;
+  return {
+    y: Math.max(mean, middle.y - SINK),
+    normal: new THREE.Vector3(
+      -(east - west) / (2 * FOOTPRINT),
+      1,
+      -(south - north) / (2 * FOOTPRINT)
+    ).normalize(),
+    surface: middle.surface,
+  };
+}
 
 // Whether ground too tall to step onto is in the sled's way at p.
 const inTheWay = (p: THREE.Vector3) =>
