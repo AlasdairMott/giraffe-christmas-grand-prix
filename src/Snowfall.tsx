@@ -1,6 +1,7 @@
 import { useTexture } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
-import { useEffect, useMemo } from "react";
+import { RapierRigidBody } from "@react-three/rapier";
+import { RefObject, useEffect, useMemo } from "react";
 import * as THREE from "three";
 
 // Snow falling round the camera: FLAKES point sprites in a box that moves
@@ -9,6 +10,12 @@ import * as THREE from "three";
 // same snow round you, and at speed it streams past. The flake is a card
 // cut out by alpha test, as in Decorations, so it's fogged by its own
 // distance. Its texture is public/particles/flake.png.
+//
+// It comes in as the camera comes down to the sled, by drawing more of the
+// flakes: none SNOW_NONE metres or more above it (the menu's circle and the
+// top of the flyover, where the camera moves fast enough that the flakes
+// would stream past), all from SNOW_FULL down, where the follow camera
+// always is; eased between (smoothstep). A cut-out flake can't fade itself.
 const FLAKE_URL = "/particles/flake.png";
 const FLAKES = 4000;
 const BOX = new THREE.Vector3(30, 16, 30); // metres
@@ -22,8 +29,10 @@ const FLAKE_SIZE = 0.14; // metres across
 // Linear light. Over 1, so after tone mapping the flakes are about as
 // white as sunlit snow.
 const FLAKE_BRIGHTNESS = 1.3;
+const SNOW_FULL = 6; // metres
+const SNOW_NONE = 30; // metres
 
-export function Snowfall() {
+export function Snowfall({ sled }: { sled: RefObject<RapierRigidBody> }) {
   const map = useTexture(FLAKE_URL);
   const snow = useMemo(() => {
     const random = (range: number[]) => THREE.MathUtils.randFloat(range[0], range[1]);
@@ -85,6 +94,9 @@ export function Snowfall() {
       out[j + 2] = z + FLUTTER * Math.sin(a);
     }
     drawn.needsUpdate = true;
+    const height = camera.position.y - (sled.current?.translation().y ?? 0);
+    const share = 1 - THREE.MathUtils.smoothstep(height, SNOW_FULL, SNOW_NONE);
+    snow.points.geometry.setDrawRange(0, Math.round(share * FLAKES));
   });
 
   return <primitive object={snow.points} />;

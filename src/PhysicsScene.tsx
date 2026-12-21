@@ -75,7 +75,7 @@ export const PhysicsScene = ({
         round={resets}
       />
       <SnowSpray paused={paused} />
-      <Snowfall />
+      <Snowfall sled={playerBody} />
       <ItemsWorld paused={paused} />
       <CarController
         bodyRef={playerBody}
