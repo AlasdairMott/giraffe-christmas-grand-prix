@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { topSurface } from "./topSurface";
 import type { Surface } from "./utils";
 
 // Everything here is in game-world units (y-up, after SCALE), and is worked
@@ -15,8 +16,16 @@ export type CityLayout = {
   gifts: THREE.Vector3[];
 };
 
-const TREE_ATTEMPTS = 250; // random spots tried; only open snow gets a tree
-const RAMP_CHANCE = 0.1; // share of those spots that get a ramp instead
+// Trees and gifts are placed by spacing, not by count, so a small site and a
+// big one look equally full. One candidate spot per square of this size;
+// only spots on open snow (trees) or drivable ground (gifts) are kept.
+const TREE_SPACING = 30; // metres
+const GIFT_SPACING = 20; // metres, over the central half of the site
+const RAMP_CHANCE = 0.1; // share of tree spots that get a ramp instead
+// Caps, for very large sites: past these, the spacing widens. Every tree is a
+// collider and every gift is three meshes and a sensor.
+const MAX_TREE_SPOTS = 2000;
+const MAX_GIFT_SPOTS = 300;
 const SPAWN_ATTEMPTS = 400;
 const SPAWN_SPACING = 2; // metres between spawn candidates
 const SPAWN_CLEARANCE = 1.5; // metres of open ground needed around the sled
@@ -27,10 +36,7 @@ const GIFT_HEIGHT = 0.4;
 
 type Hit = { y: number; surface: Surface | "floor" };
 
-export function layoutCity(
-  meshes: THREE.Mesh[],
-  numberOfGifts: number
-): CityLayout {
+export function layoutCity(meshes: THREE.Mesh[]): CityLayout {
   // meshes must already have world matrices for the game world
   const box = new THREE.Box3();
   meshes.forEach((mesh) => box.expandByObject(mesh));
@@ -49,23 +55,12 @@ export function layoutCity(
   const floorY = isFinite(terrainY) ? terrainY : isFinite(roadY) ? roadY : 0;
 
   const top = Math.max(box.max.y, floorY) + 10;
-  const raycaster = new THREE.Raycaster();
-  raycaster.far = top - Math.min(box.min.y, floorY) + 10;
-  const origin = new THREE.Vector3();
-  const down = new THREE.Vector3(0, -1, 0);
 
   // what you'd land on if you dropped something from the sky at (x, z)
+  const highest = topSurface(meshes, box);
   const probe = (x: number, z: number): Hit => {
-    raycaster.set(origin.set(x, top, z), down);
-    const hit = raycaster.intersectObjects(meshes, false)[0];
-    if (!hit || hit.point.y < floorY) {
-      return { y: floorY, surface: "floor" };
-    }
-    // instanced meshes aren't classified; treat them as solid obstacles
-    return {
-      y: hit.point.y,
-      surface: (hit.object.userData.surface as Surface) ?? "building",
-    };
+    const hit = highest(x, z);
+    return hit && hit.y >= floorY ? hit : { y: floorY, surface: "floor" };
   };
   const isOpen = (hit: Hit) => hit.surface !== "building";
 
@@ -100,9 +95,7 @@ export function layoutCity(
   // Trees and ramps go on open snow only, never on roads or buildings.
   const trees: Tree[] = [];
   const ramps: Ramp[] = [];
-  for (let i = 0; i < TREE_ATTEMPTS; i++) {
-    const x = THREE.MathUtils.randFloat(box.min.x, box.max.x);
-    const z = THREE.MathUtils.randFloat(box.min.z, box.max.z);
+  for (const [x, z] of spots(box, 1, TREE_SPACING, MAX_TREE_SPOTS)) {
     const hit = probe(x, z);
     if (hit.surface !== "terrain" && hit.surface !== "floor") continue;
     // sink a little so they don't float on a slope
@@ -120,13 +113,33 @@ export function layoutCity(
 
   // Gifts: anywhere you can drive, over the central half of the site.
   const gifts: THREE.Vector3[] = [];
-  for (let i = 0; i < numberOfGifts * 3 && gifts.length < numberOfGifts; i++) {
-    const x = THREE.MathUtils.randFloat(box.min.x, box.max.x) / 2;
-    const z = THREE.MathUtils.randFloat(box.min.z, box.max.z) / 2;
+  for (const [x, z] of spots(box, 0.5, GIFT_SPACING, MAX_GIFT_SPOTS)) {
     const hit = probe(x, z);
     if (!isOpen(hit)) continue;
     gifts.push(new THREE.Vector3(x, hit.y + GIFT_HEIGHT, z));
   }
 
   return { floorY, spawn, trees, ramps, gifts };
+}
+
+/**
+ * Stratified (jittered grid) sampling: one random spot inside each square of
+ * a grid laid over the middle `share` of the site. The number of spots
+ * follows the area, and they spread evenly without the clumps and gaps of
+ * plain random points. If that would be more than `max` spots, the squares
+ * grow to fit.
+ */
+function spots(box: THREE.Box3, share: number, spacing: number, max: number) {
+  const centre = box.getCenter(new THREE.Vector3());
+  const size = box.getSize(new THREE.Vector3()).multiplyScalar(share);
+  const minX = centre.x - size.x / 2;
+  const minZ = centre.z - size.z / 2;
+  const step = Math.max(spacing, Math.sqrt((size.x * size.z) / max));
+  const result: [number, number][] = [];
+  for (let x = minX; x < minX + size.x; x += step) {
+    for (let z = minZ; z < minZ + size.z; z += step) {
+      result.push([x + Math.random() * step, z + Math.random() * step]);
+    }
+  }
+  return result;
 }

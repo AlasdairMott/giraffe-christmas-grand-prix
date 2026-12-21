@@ -20,7 +20,6 @@ import { Trees } from "./Trees";
 export const SCALE = 15;
 // Giraffe models are z-up; the game is y-up
 const CITY_ROTATION = new THREE.Euler(-Math.PI / 2, 0, 0);
-const NUMBER_OF_GIFTS = 200;
 const FLOOR_SIZE = 1000;
 
 export const CityScene = ({
@@ -88,7 +87,7 @@ export const CityScene = ({
         group.scale.setScalar(SCALE);
         group.rotation.copy(CITY_ROTATION);
         group.updateMatrixWorld(true);
-        const layout = layoutCity(meshes, NUMBER_OF_GIFTS);
+        const layout = layoutCity(meshes);
         setStep("layout", "done");
 
         // the colliders are created when React mounts the city below; the

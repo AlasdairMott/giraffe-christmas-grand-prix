@@ -70,7 +70,8 @@ export function processImportedGeometry(
     (box.max.x - box.min.x) * (box.max.y - box.min.y);
   const siteFootprint = footprint(new THREE.Box3().setFromObject(group));
 
-  const counts = { building: 0, road: 0, terrain: 0, instanced: 0 };
+  const counts = { building: 0, road: 0, terrain: 0, instanced: 0, flipped: 0 };
+  const flipped = new Set<THREE.BufferGeometry>();
 
   group.traverse((child) => {
     if ((child as THREE.Mesh).isMesh) {
@@ -92,6 +93,16 @@ export function processImportedGeometry(
       ) {
         counts.instanced++;
         return;
+      }
+
+      // An inside-out mesh only shows from the wrong side, and its collider
+      // only blocks from the wrong side: with FIX_INTERNAL_EDGES, rapier
+      // treats a triangle mesh as solid behind its faces, so the sled drops
+      // through a terrain whose triangles face down.
+      if (!flipped.has(mesh.geometry) && isInsideOut(mesh)) {
+        flipWinding(mesh.geometry);
+        mesh.geometry.computeVertexNormals();
+        flipped.add(mesh.geometry);
       }
 
       const share =
@@ -130,6 +141,7 @@ export function processImportedGeometry(
     }
   });
 
+  counts.flipped = flipped.size;
   // one line to check the sorting against what's in the Giraffe project
   console.info("city meshes:", counts);
 }
@@ -167,4 +179,51 @@ export function worldTrimesh(mesh: THREE.Mesh): Trimesh {
     ? Uint32Array.from(index.array)
     : Uint32Array.from({ length: position.count }, (_, i) => i);
   return { vertices, indices };
+}
+
+/**
+ * Whether a mesh's triangles face inwards, or down for a terrain sheet.
+ * Signed volume: the sum over triangles of (a-p)·((b-p)×(c-p)), six times
+ * the volume of the tetrahedron from a point p to the triangle, which is
+ * positive when the faces point away from p. With p below the mesh (the
+ * model is z-up), that holds for closed buildings, buildings with no floor,
+ * and terrain alike. Uses the mesh's own transform, so a mirrored node
+ * counts as inside out, as it would once placed in the world.
+ */
+function isInsideOut(mesh: THREE.Mesh) {
+  mesh.updateMatrix();
+  const position = mesh.geometry.getAttribute("position");
+  const index = mesh.geometry.index;
+  const count = index ? index.count : position.count;
+  const box = mesh.geometry.boundingBox!.clone().applyMatrix4(mesh.matrix);
+  const p = new THREE.Vector3(
+    (box.min.x + box.max.x) / 2,
+    (box.min.y + box.max.y) / 2,
+    box.min.z - (box.max.z - box.min.z) - 1
+  );
+  const corner = (i: number) =>
+    new THREE.Vector3()
+      .fromBufferAttribute(position, index ? index.getX(i) : i)
+      .applyMatrix4(mesh.matrix)
+      .sub(p);
+  let volume = 0;
+  for (let i = 0; i + 2 < count; i += 3) {
+    volume += corner(i).dot(corner(i + 1).cross(corner(i + 2)));
+  }
+  return volume < 0;
+}
+
+/** Swaps the 2nd and 3rd corner of every triangle, turning it to face the other way. */
+function flipWinding(geometry: THREE.BufferGeometry) {
+  if (!geometry.index) {
+    const count = geometry.getAttribute("position").count;
+    geometry.setIndex(Array.from({ length: count }, (_, i) => i));
+  }
+  const index = geometry.index!;
+  for (let i = 0; i + 2 < index.count; i += 3) {
+    const b = index.getX(i + 1);
+    index.setX(i + 1, index.getX(i + 2));
+    index.setX(i + 2, b);
+  }
+  index.needsUpdate = true;
 }
