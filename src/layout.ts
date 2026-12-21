@@ -48,12 +48,12 @@ export type CityLayout = {
 // Trees and gifts are placed by spacing, not by count, so a small site and a
 // big one look equally full. One candidate spot per square of this size;
 // only spots on open snow (trees) or drivable ground (gifts) are kept.
-const TREE_SPACING = 30; // metres
+const TREE_SPACING = 21; // metres
 const GIFT_SPACING = 20; // metres, over the central half of the site
-const RAMP_CHANCE = 0.1; // share of tree spots that get a ramp instead
+const RAMP_CHANCE = 0.05; // share of tree spots that get a ramp instead
 // Caps, for very large sites: past these, the spacing widens. Every tree is a
 // collider and every gift is three meshes and a sensor.
-const MAX_TREE_SPOTS = 2000;
+const MAX_TREE_SPOTS = 4000;
 const MAX_GIFT_SPOTS = 300;
 const SPAWN_ATTEMPTS = 400;
 const SPAWN_SPACING = 2; // metres between spawn candidates
