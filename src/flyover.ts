@@ -11,13 +11,22 @@ export const FLYOVER_TIME = 7; // seconds
 const AHEAD = 90; // metres along the road the flyover starts, at most...
 const AHEAD_SHARE = 0.3; // ...and at most this share of the loop
 const HIGH = 24; // metres up at the start
-// where the follow camera sits: see CarController
-const FOLLOW_BACK = 5;
-const FOLLOW_UP = 2;
+// where the follow camera sits and looks with the sled standing still:
+// see CarController
+const FOLLOW_BACK = 4.5;
+const FOLLOW_UP = 1.4;
+const FOLLOW_AHEAD = 4;
+const FOLLOW_LIFT = 0.6;
+// Over this last share of the flyover, it bends towards where the sled
+// actually is: it may have slid from its grid spot on a sloping road
+const SETTLE = 0.4;
 
 export type Flyover = {
-  /** Puts the camera `share` (0 to 1) of the way through the flyover. */
-  place: (camera: THREE.Camera, share: number) => void;
+  /**
+   * Puts the camera `share` (0 to 1) of the way through the flyover,
+   * ending behind the player's sled where it is now.
+   */
+  place: (camera: THREE.Camera, share: number, sled: Placement) => void;
 };
 
 /**
@@ -49,13 +58,25 @@ export function makeFlyover(
     return p;
   };
 
+  // where the follow camera is and aims with a sled standing still there
+  const follow = ({ position, yaw }: Placement) => {
+    const heading = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+    return {
+      camera: position
+        .clone()
+        .addScaledVector(heading, -FOLLOW_BACK)
+        .setY(position.y + FOLLOW_UP),
+      target: position
+        .clone()
+        .addScaledVector(heading, FOLLOW_AHEAD)
+        .setY(position.y + FOLLOW_LIFT),
+    };
+  };
   // the sled sits DROP below its grid spot once it's fallen onto the road
-  const sled = player.position.clone().setY(player.position.y - DROP);
-  const heading = new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw));
-  const behind = sled
-    .clone()
-    .addScaledVector(heading, -FOLLOW_BACK)
-    .setY(sled.y + FOLLOW_UP);
+  const end = follow({
+    position: player.position.clone().setY(player.position.y - DROP),
+    yaw: player.yaw,
+  });
 
   const keys: [camera: THREE.Vector3, target: THREE.Vector3][] = [
     [at(ahead, 0, HIGH), at(first, 0, 0)],
@@ -64,7 +85,7 @@ export function makeFlyover(
     [at(first + 3, -edge, 3), at(first - 2, 0, 0.3)],
     [at(middle, -edge, 2.5), at(middle - 1, edge / 2, 0.3)],
     [at(last - 3, -edge / 2, 2.5), at(last + 1, 0, 0.3)],
-    [behind, sled],
+    [end.camera, end.target],
   ];
   const path = new THREE.CatmullRomCurve3(
     keys.map(([camera]) => camera),
@@ -80,12 +101,18 @@ export function makeFlyover(
   const length = path.getLength();
 
   return {
-    place(camera, share) {
+    place(camera, share, sled) {
       const x = THREE.MathUtils.clamp(share, 0, 1);
       // t, keyframe for keyframe, at that share of the path's length
       const t = path.getUtoTmapping(0, x * x * (3 - 2 * x) * length);
-      camera.position.copy(path.getPoint(t));
-      camera.lookAt(look.getPoint(t));
+      const now = follow(sled);
+      const settle = THREE.MathUtils.smoothstep(x, 1 - SETTLE, 1);
+      camera.position
+        .copy(path.getPoint(t))
+        .addScaledVector(now.camera.sub(end.camera), settle);
+      camera.lookAt(
+        look.getPoint(t).addScaledVector(now.target.sub(end.target), settle)
+      );
     },
   };
 }

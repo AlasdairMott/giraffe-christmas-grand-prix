@@ -319,7 +319,11 @@ export function Race({
     if (c.phase === "intro") {
       c.intro += dt;
       const done = skip.current || c.intro >= FLYOVER_TIME;
-      flyover.place(camera, done ? 1 : c.intro / FLYOVER_TIME);
+      const nose = new THREE.Vector3(0, 0, 1).applyQuaternion(quat(body.rotation()));
+      flyover.place(camera, done ? 1 : c.intro / FLYOVER_TIME, {
+        position: vec3(body.translation()),
+        yaw: Math.atan2(nose.x, nose.z),
+      });
       if (done) c.phase = "countdown";
     } else if (c.phase === "countdown") {
       c.countdown -= dt;

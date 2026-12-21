@@ -42,6 +42,7 @@ export type RacerFrame = {
   heading: THREE.Vector3; // on the ground plane, unit length
   jumped: boolean; // left the ground this frame
   landed: number; // m/s it was falling, if it landed this frame; else 0
+  grounded: boolean;
   boosting: boolean;
   drift: number; // the way it's drifting (1 left, -1 right), or 0
   driftReady: boolean; // drifting, and letting go now would boost
@@ -207,6 +208,7 @@ export function Racer({
           heading,
           jumped: false,
           landed: 0,
+          grounded: false,
           boosting: true,
           drift: 0,
           driftReady: false,
@@ -431,6 +433,7 @@ export function Racer({
       heading,
       jumped: jump,
       landed,
+      grounded: grounded.current,
       boosting,
       drift: d?.way ?? 0,
       driftReady,

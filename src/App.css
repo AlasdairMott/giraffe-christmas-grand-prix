@@ -414,8 +414,10 @@ a:hover {
 }
 
 /* a new place: shown bigger for a moment */
+/* growing from its right edge, into the padding, not over "of" */
 .hud-place {
   display: inline-block;
+  transform-origin: right center;
   animation: place-pop 0.3s ease-out;
 }
 
