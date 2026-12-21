@@ -51,6 +51,8 @@ export function CarController({
   const lastHit = useRef(0); // performance.now() of the last hit sound
   // how far round the sled the finish camera has swung, radians
   const swing = useRef(0);
+  // the camera's position relative to the sled
+  const offset = useRef(new THREE.Vector3());
 
   const respawn = (placement = spawn ?? DEFAULT_SPAWN) => {
     if (bodyRef.current) {
@@ -171,12 +173,21 @@ export function CarController({
     if (c) {
       // after the finish, swing slowly round from behind, further out
       swing.current = finished ? swing.current + FINISH_SWING * dt : 0;
-      const back = heading.clone().applyAxisAngle(UP, swing.current);
-      const goal = position
+      const goal = heading
         .clone()
-        .addScaledVector(back, finished ? -FINISH_DISTANCE : -5)
-        .add(new THREE.Vector3(0, finished ? FINISH_HEIGHT : 2, 0));
-      c.position.lerp(goal, smoothing);
+        .applyAxisAngle(UP, swing.current)
+        .multiplyScalar(finished ? -FINISH_DISTANCE : -5)
+        .setY(finished ? FINISH_HEIGHT : 2);
+      if (finished) {
+        // Smoothed relative to the sled. Smoothing its position instead
+        // leaves it speed / FINISH_FOLLOW behind (6m at 18 m/s), which
+        // runs it into the sled once it has swung round in front.
+        offset.current.lerp(goal, smoothing);
+        c.position.copy(position).add(offset.current);
+      } else {
+        c.position.lerp(goal.add(position), smoothing);
+        offset.current.subVectors(c.position, position);
+      }
       c.lookAt(position);
 
       // wider the faster it goes, and wider still while boosting
@@ -210,11 +221,11 @@ export function CarController({
         paused={paused}
         input={input}
         onFrame={follow}
-        onHit={(change, kind) => {
+        onHit={(speed, kind) => {
           const now = performance.now();
-          if (change < HIT_MIN || now - lastHit.current < HIT_GAP) return;
+          if (speed < HIT_MIN || now - lastHit.current < HIT_GAP) return;
           lastHit.current = now;
-          playHit(Math.min(change / HIT_FULL, 1), kind);
+          playHit(Math.min(speed / HIT_FULL, 1), kind);
         }}
         player
       />
@@ -243,9 +254,9 @@ const FINISH_HEIGHT = 1.6;
 const FINISH_SWING = 0.35; // rad/s
 const FINISH_FOLLOW = 3;
 
-// Hit sounds: a change in speed of HIT_MIN m/s or more is heard, at full
-// volume from HIT_FULL; at most one every HIT_GAP ms, as a scrape along a
-// wall is a run of contacts
+// Hit sounds: hitting something at HIT_MIN m/s or more (head on) is heard,
+// at full volume from HIT_FULL; at most one every HIT_GAP ms, as a scrape
+// along a wall is a run of contacts
 const HIT_MIN = 2;
 const HIT_FULL = 15;
 const HIT_GAP = 120;

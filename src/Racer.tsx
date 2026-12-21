@@ -58,8 +58,8 @@ export function Racer({
   color?: string; // the car's paint; the model's red if not given
   player?: boolean;
   onPresent?: () => void;
-  // ran into something: how hard (the change in speed, m/s) and what
-  onHit?: (speedChange: number, kind: "wall" | "sled") => void;
+  // ran into something: how hard (m/s, see onCollisionEnter) and what
+  onHit?: (speed: number, kind: "wall" | "sled") => void;
 }) {
   const shadow = useRef<THREE.Group>(null);
   const lean = useRef<THREE.Group>(null);
@@ -71,8 +71,6 @@ export function Racer({
   const grounded = useRef(false);
   // where the sled was last frame
   const last = useRef<THREE.Vector3>();
-  // its velocity as driving left it, to tell how hard a collision was
-  const lastVelocity = useRef(new THREE.Vector3());
   const flames = useRef<THREE.Group>(null);
 
   useFrame((_, delta) => {
@@ -139,7 +137,6 @@ export function Racer({
     const grip = GROUND_SPEED[under.surface];
     const heading = driveSled(body, { ...wanted, jump }, ground, dt, grip);
     const boosting = wanted.boost && wanted.throttle > 0;
-    lastVelocity.current.copy(body.linvel() as THREE.Vector3Like);
 
     // flames out the back while boosting, flickering
     if (flames.current) {
@@ -215,17 +212,20 @@ export function Racer({
         // a tab switch), which is enough to drive through one.
         ccd
         userData={{ player, onPresent } satisfies RacerData}
-        onCollisionEnter={({ other }) => {
+        onCollisionEnter={({ other, manifold }) => {
           const body = bodyRef.current;
           if (!onHit || !body || other.collider.isSensor()) return;
-          // how much the hit changed the sled's speed
-          const change = new THREE.Vector3()
-            .copy(body.linvel() as THREE.Vector3Like)
-            .sub(lastVelocity.current)
-            .setY(0)
-            .length();
+          // How hard: how fast the two were closing along the contact's
+          // normal. The event comes as the shapes first touch, before the
+          // solver has changed either velocity.
+          const n = manifold.normal();
+          const v = body.linvel();
+          const w = other.rigidBody?.linvel() ?? { x: 0, y: 0, z: 0 };
+          const closing = Math.abs(
+            (v.x - w.x) * n.x + (v.y - w.y) * n.y + (v.z - w.z) * n.z
+          );
           const data = other.rigidBody?.userData as RacerData | undefined;
-          onHit(change, data?.player !== undefined ? "sled" : "wall");
+          onHit(closing, data?.player !== undefined ? "sled" : "wall");
         }}
       >
         {/* visual only: the collider below doesn't lean */}

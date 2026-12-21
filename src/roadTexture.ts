@@ -5,7 +5,7 @@ import * as THREE from "three";
 
 const SIZE = 256; // pixels square
 
-const ASPHALT = [92, 94, 100]; // sRGB, a little blue
+const ASPHALT = [88, 89, 92]; // sRGB, a little blue
 const SLUSH = [206, 212, 222];
 const BLOTCH = 14; // ± of the asphalt's light and dark patches
 const GRAIN = 14; // ± per pixel
