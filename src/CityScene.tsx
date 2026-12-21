@@ -24,14 +24,17 @@ const CITY_ROTATION = new THREE.Euler(-Math.PI / 2, 0, 0);
 const FLOOR_SIZE = 1000;
 
 export const CityScene = ({
-  onSpawn,
+  onLayout,
   version,
+  round,
 }: {
-  // where the sled should start, once the city has loaded
-  onSpawn: (spawn: Placement) => void;
+  // where the sled starts and the race course, once the city has loaded
+  onLayout: (layout: CityLayout) => void;
   // bumped to load the city again from Giraffe; the old city stays until
   // the new one is ready
   version: number;
+  // bumped on each restart, which puts the presents back
+  round: number;
 }) => {
   const [city, setCity] = useState<{
     meshes: THREE.Mesh[];
@@ -122,7 +125,7 @@ export const CityScene = ({
           )
           .map(worldTrimesh);
         setCity({ meshes, layout, colliders });
-        onSpawn(layout.spawn);
+        onLayout(layout);
       } catch (e) {
         setStep(step, "failed", e instanceof Error ? e.message : String(e));
       }
@@ -164,9 +167,12 @@ export const CityScene = ({
           <CityColliders shapes={city.colliders} />
           <Trees trees={city.layout.trees} />
           <Ramps ramps={city.layout.ramps} />
-          <Gifts points={city.layout.gifts} />
+          <Gifts key={round} points={city.layout.gifts} />
           {city.layout.track && (
-            <StartLine placement={city.layout.track.startLine} />
+            <StartLine
+              placement={city.layout.track.startLine}
+              width={city.layout.course?.width ?? START_LINE_WIDTH}
+            />
           )}
         </>
       )}
@@ -256,18 +262,34 @@ const START_LINE_TEXTURE = (() => {
   return texture;
 })();
 
-const StartLine = ({ placement }: { placement: Placement }) => (
-  <group position={placement.position} rotation-y={placement.yaw}>
-    <mesh rotation-x={-Math.PI / 2} position-y={0.03} receiveShadow>
-      <planeGeometry args={[START_LINE_WIDTH, START_LINE_DEPTH]} />
-      <meshStandardMaterial
-        map={START_LINE_TEXTURE}
-        polygonOffset
-        polygonOffsetFactor={-4}
-      />
-    </mesh>
-  </group>
-);
+// width: across the track; the squares stay 0.8m, repeating to fill it
+const StartLine = ({
+  placement,
+  width,
+}: {
+  placement: Placement;
+  width: number;
+}) => {
+  const texture = useMemo(() => {
+    const t = START_LINE_TEXTURE.clone();
+    t.wrapS = THREE.RepeatWrapping;
+    t.repeat.x = width / START_LINE_WIDTH;
+    t.needsUpdate = true;
+    return t;
+  }, [width]);
+  return (
+    <group position={placement.position} rotation-y={placement.yaw}>
+      <mesh rotation-x={-Math.PI / 2} position-y={0.03} receiveShadow>
+        <planeGeometry args={[width, START_LINE_DEPTH]} />
+        <meshStandardMaterial
+          map={texture}
+          polygonOffset
+          polygonOffsetFactor={-4}
+        />
+      </mesh>
+    </group>
+  );
+};
 
 // Sizes in game-world metres; the sled is about 1.7m long.
 const RAMP_WIDTH = 4;
@@ -347,8 +369,11 @@ const Gifts = ({ points }: { points: THREE.Vector3[] }) => {
             <CuboidCollider
               sensor
               onIntersectionEnter={({ other }) => {
-                // console.log(`entered gift ${gift.index}`);
-                // bellSoundRef.current?.play();
+                // opponents drive through presents; only the player collects
+                const owner = other.rigidBody?.userData as
+                  | { player?: boolean }
+                  | undefined;
+                if (!owner?.player) return;
 
                 // if bellSOund is already playing, stop it and play again
                 bellSound.pause();

@@ -15,6 +15,8 @@ import { Controls } from "./enums";
 import { toggleFullscreen } from "./fullscreen";
 import { CITY_STEPS, setStep, useLoading } from "./loading";
 import { MenuView, PauseButton, PauseMenu } from "./PauseMenu";
+import { useRace } from "./raceState";
+import { RaceHud } from "./RaceHud";
 import * as THREE from "three";
 
 export function WrappedApp() {
@@ -60,6 +62,8 @@ function App({ started = false }: { started?: boolean }) {
       ["pending", "active"].includes(loading.status[step])
     );
   const reloadCity = () => setCityVersion((n) => n + 1);
+  const racing = useRace().on;
+  const restart = () => setResets((n) => n + 1);
   // set while our own toggle is leaving fullscreen, so that doesn't pause
   const leavingFullscreen = useRef(false);
 
@@ -123,6 +127,7 @@ function App({ started = false }: { started?: boolean }) {
             children mount together once the last file arrives */}
         <Suspense fallback={null}>
           <PhysicsScene
+            started={started}
             paused={paused}
             resets={resets}
             cityVersion={cityVersion}
@@ -136,14 +141,16 @@ function App({ started = false }: { started?: boolean }) {
         <>
           <PauseButton onClick={() => setMenu("pause")} />
           <CityReload version={cityVersion} onReload={reloadCity} />
+          <RaceHud onRestart={restart} />
         </>
       )}
       {paused && (
         <PauseMenu
           view={menu}
           setView={setMenu}
+          racing={racing}
           onReset={() => {
-            setResets((n) => n + 1);
+            restart();
             setMenu("closed");
           }}
           onFullscreen={fullscreen}

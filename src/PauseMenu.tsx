@@ -1,14 +1,15 @@
 import { canFullscreen, useIsFullscreen } from "./fullscreen";
+import { LAPS, OPPONENTS } from "./raceState";
 
 export type MenuView = "closed" | "pause" | "help";
 
-const CONTROLS: [string, string][] = [
+const controls = (racing: boolean): [string, string][] => [
   ["W or ↑", "Forward"],
   ["S or ↓", "Brake, then reverse"],
   ["A D or ← →", "Steer"],
   ["Shift", "Boost"],
   ["Space", "Jump"],
-  ["R", "Back to start"],
+  ["R", racing ? "Back on the road" : "Back to start"],
   ["F", "Fullscreen"],
   ["Esc", "Pause"],
   ["H", "This help"],
@@ -17,12 +18,14 @@ const CONTROLS: [string, string][] = [
 export function PauseMenu({
   view,
   setView,
+  racing,
   onReset,
   onFullscreen,
   onReloadCity,
 }: {
   view: "pause" | "help";
   setView: (view: MenuView) => void;
+  racing: boolean; // laps of a drawn loop, rather than driving freely
   onReset: () => void;
   onFullscreen: () => void;
   onReloadCity?: () => void; // undefined while a reload is running
@@ -37,7 +40,9 @@ export function PauseMenu({
           <button className="primary" autoFocus onClick={() => setView("closed")}>
             Resume
           </button>
-          <button onClick={onReset}>Back to start</button>
+          <button onClick={onReset}>
+            {racing ? "Restart race" : "Back to start"}
+          </button>
           <button onClick={onReloadCity} disabled={!onReloadCity}>
             {onReloadCity ? "Reload city from Giraffe" : "Reloading city"}
           </button>
@@ -54,9 +59,20 @@ export function PauseMenu({
       ) : (
         <div className="menu" role="dialog" aria-label="Help">
           <h2>Help</h2>
-          <p>Drive around the city and collect the presents.</p>
+          {racing ? (
+            <p>
+              Race {LAPS} laps of the road you drew, against {OPPONENTS} other
+              sleds. Collect presents on the way.
+            </p>
+          ) : (
+            <p>
+              Drive around the city and collect the presents. Draw a road in
+              Giraffe that ends where it starts, reload, and you can race laps
+              of it.
+            </p>
+          )}
           <dl className="controls">
-            {CONTROLS.map(([keys, action]) => (
+            {controls(racing).map(([keys, action]) => (
               <div key={keys}>
                 <dt>{keys}</dt>
                 <dd>{action}</dd>

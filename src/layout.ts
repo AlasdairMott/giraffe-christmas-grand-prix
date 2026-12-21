@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { Loop } from "./loop";
+import { OPPONENTS, onCourse } from "./raceState";
 import { topSurface } from "./topSurface";
 import type { Surface } from "./utils";
 
@@ -9,8 +11,15 @@ import type { Surface } from "./utils";
 export type Placement = { position: THREE.Vector3; yaw: number };
 export type Tree = Placement & { scale: number };
 export type Ramp = Placement;
-// the drawn road the race follows: its centreline on the ground, start to end
+// the drawn road the presents follow: its centreline on the ground, start to
+// end (for a loop, not repeating the start)
 export type Track = { points: THREE.Vector3[]; startLine: Placement };
+// a road drawn as a loop, raced in laps from its first point
+export type RaceCourse = {
+  loop: Loop;
+  width: number; // of the road, metres
+  grid: Placement[]; // starting spots, front first; the player takes the last
+};
 
 export type CityLayout = {
   floorY: number; // height of the snow floor under everything
@@ -19,6 +28,7 @@ export type CityLayout = {
   ramps: Ramp[];
   gifts: THREE.Vector3[];
   track?: Track;
+  course?: RaceCourse;
 };
 
 // Trees and gifts are placed by spacing, not by count, so a small site and a
@@ -48,6 +58,19 @@ const TRACK_GIFT_SPACING = 12; // metres along the track between presents
 const GIFT_WEAVE = 1.5;
 const GIFT_WEAVE_LENGTH = 60;
 const TRACK_CLEARANCE = 8; // metres: no trees or ramps this close to the track
+
+// A road whose ends are this close is a loop, and becomes a race course.
+const LOOP_GAP = 15; // metres
+const MIN_LOOP = 100; // metres; shorter loops can't fit the grid
+// The grid: two columns, staggered, behind the start line.
+const GRID_FRONT = 4; // metres behind the line to the front row
+const GRID_ROW = 5; // metres between rows
+const GRID_SPREAD = 2; // metres either side of the centreline, at most
+// Road width: measured across the road meshes at this many points.
+const WIDTH_SAMPLES = 24;
+const WIDTH_STEP = 0.25; // metres
+const MAX_HALF_WIDTH = 15; // metres; stop looking past this
+const DEFAULT_ROAD_WIDTH = 6; // when the track isn't over road meshes
 
 type Hit = { y: number; surface: Surface | "floor" };
 
@@ -90,17 +113,28 @@ export function layoutCity(
       !best || planLength(road) > planLength(best) ? road : best,
     undefined
   );
-  const track = longest && planLength(longest) > START_LINE_AT
-    ? layTrack(longest, probe)
-    : undefined;
+  const isLoop =
+    longest !== undefined &&
+    longest.length > 2 &&
+    longest[0].distanceTo(longest[longest.length - 1]) < LOOP_GAP &&
+    planLength(longest) >= MIN_LOOP;
+  const track =
+    longest && planLength(longest) > START_LINE_AT
+      ? layTrack(longest, probe, isLoop)
+      : undefined;
+  const course = track && isLoop ? layCourse(track, probe) : undefined;
 
-  // Spawn: walk out from the project origin on a Vogel (golden-angle) spiral,
-  // which spaces points evenly over a disc. Take the first road spot with
-  // open ground all round it; failing that, the first open spot of any kind.
-  let spawn = track && {
-    position: track.points[0].clone().setY(track.points[0].y + SPAWN_DROP),
-    yaw: yawAlong(track.points, 0),
-  };
+  // Spawn: at the back of the grid in a race, at the start of an open road,
+  // or else walk out from the project origin on a Vogel (golden-angle)
+  // spiral, which spaces points evenly over a disc. Take the first road spot
+  // with open ground all round it; failing that, the first open spot of any
+  // kind.
+  let spawn =
+    course?.grid[course.grid.length - 1] ??
+    (track && {
+      position: track.points[0].clone().setY(track.points[0].y + SPAWN_DROP),
+      yaw: yawAlong(track.points, 0),
+    });
   let fallback: THREE.Vector3 | undefined;
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));
   for (let i = 0; i < SPAWN_ATTEMPTS && !spawn; i++) {
@@ -154,7 +188,7 @@ export function layoutCity(
   // Gifts: along the track if there is one, else anywhere you can drive
   // over the central half of the site.
   const giftSpots = track
-    ? trackGiftSpots(track.points)
+    ? trackGiftSpots(track.points, course ? gridLength() : 0)
     : spots(box, 0.5, GIFT_SPACING, MAX_GIFT_SPOTS);
   const gifts: THREE.Vector3[] = [];
   for (const [x, z] of giftSpots) {
@@ -163,13 +197,25 @@ export function layoutCity(
     gifts.push(new THREE.Vector3(x, hit.y + GIFT_HEIGHT, z));
   }
 
-  return { floorY, spawn, trees, ramps, gifts, track };
+  return { floorY, spawn, trees, ramps, gifts, track, course };
 }
 
-function layTrack(road: THREE.Vector2[], probe: (x: number, z: number) => Hit) {
-  const hits = resample(road, TRACK_STEP).map((p) => ({ p, hit: probe(p.x, p.y) }));
+function layTrack(
+  road: THREE.Vector2[],
+  probe: (x: number, z: number) => Hit,
+  loop: boolean
+) {
+  // a loop: close the gap between the ends, start on a straight, then drop
+  // the repeated start
+  const line = loop ? startOnStraight([...road, road[0]]) : road;
+  let samples = resample(line, TRACK_STEP);
+  if (loop) samples = samples.slice(0, -1);
+  const hits = samples.map((p) => ({ p, hit: probe(p.x, p.y) }));
   const points = hits.map(({ p, hit }) => new THREE.Vector3(p.x, hit.y, p.y));
-  const start = Math.min(Math.round(START_LINE_AT / TRACK_STEP), points.length - 1);
+  // a loop's start line is its first point; the grid is behind it
+  const start = loop
+    ? 0
+    : Math.min(Math.round(START_LINE_AT / TRACK_STEP), points.length - 1);
 
   // A check on the lng/lat conversion: a drawn road should lie on the road
   // meshes Giraffe put in the model.
@@ -189,16 +235,98 @@ function layTrack(road: THREE.Vector2[], probe: (x: number, z: number) => Hit) {
   };
 }
 
+function layCourse(
+  track: Track,
+  probe: (x: number, z: number) => Hit
+): RaceCourse {
+  const loop = new Loop(track.points);
+  const width = roadWidth(track.points, probe);
+  const spread = Math.min(width / 4, GRID_SPREAD);
+  // two columns, the right one half a row further back, like a Formula 1 grid
+  const grid = Array.from({ length: OPPONENTS + 1 }, (_, i) => {
+    const behind = GRID_FRONT + Math.floor(i / 2) * GRID_ROW + (i % 2) * (GRID_ROW / 2);
+    return onCourse(loop, -behind, i % 2 ? spread : -spread);
+  });
+  console.info(
+    `race: ${Math.round(loop.length)}m loop, road ${width.toFixed(1)}m wide`
+  );
+  return { loop, width, grid };
+}
+
+/**
+ * The same closed loop, starting partway along its longest drawn segment:
+ * far enough along that the grid behind the start line is on that straight
+ * too. Drawn loops usually begin at a corner, where racers would come at the
+ * line side-on. `loop` ends with its first point.
+ */
+function startOnStraight(loop: THREE.Vector2[]) {
+  let best = 0;
+  for (let i = 1; i < loop.length - 1; i++) {
+    if (loop[i].distanceTo(loop[i + 1]) > loop[best].distanceTo(loop[best + 1])) {
+      best = i;
+    }
+  }
+  const a = loop[best];
+  const b = loop[best + 1];
+  const length = a.distanceTo(b);
+  const along = Math.min(length, Math.max(gridLength() + 2, length / 2));
+  const start = a.clone().lerp(b, along / length);
+  return [start, ...loop.slice(best + 1, -1), ...loop.slice(0, best + 1), start];
+}
+
+// how far back the grid reaches from the start line
+const gridLength = () =>
+  GRID_FRONT + Math.floor(OPPONENTS / 2) * GRID_ROW + GRID_ROW;
+
+/**
+ * The road's width from the road meshes: at points along the track, step out
+ * to each side until the ground stops being road. The median, so a junction
+ * or a gap in the mesh doesn't decide it.
+ */
+function roadWidth(
+  points: THREE.Vector3[],
+  probe: (x: number, z: number) => Hit
+) {
+  const widths: number[] = [];
+  const every = Math.max(1, Math.floor(points.length / WIDTH_SAMPLES));
+  for (let i = 0; i < points.length - 1; i += every) {
+    const { x, z } = points[i];
+    if (probe(x, z).surface !== "road") continue;
+    const yaw = yawAlong(points, i);
+    const reach = (sign: number) => {
+      let d = 0;
+      while (
+        d < MAX_HALF_WIDTH &&
+        probe(
+          x + Math.cos(yaw) * sign * (d + WIDTH_STEP),
+          z - Math.sin(yaw) * sign * (d + WIDTH_STEP)
+        ).surface === "road"
+      ) {
+        d += WIDTH_STEP;
+      }
+      return d;
+    };
+    widths.push(reach(1) + reach(-1));
+  }
+  if (widths.length === 0) return DEFAULT_ROAD_WIDTH;
+  widths.sort((a, b) => a - b);
+  return Math.max(widths[widths.length >> 1], 2);
+}
+
 /**
  * Spots for presents every TRACK_GIFT_SPACING metres from just past the
  * start line, swinging GIFT_WEAVE either side of the centreline on a sine
- * wave so the line through them weaves.
+ * wave so the line through them weaves. None in the last `keepClear` metres
+ * (a race's grid).
  */
-function trackGiftSpots(points: THREE.Vector3[]): [number, number][] {
+function trackGiftSpots(
+  points: THREE.Vector3[],
+  keepClear: number
+): [number, number][] {
   const length = (points.length - 1) * TRACK_STEP;
   const spacing = Math.max(TRACK_GIFT_SPACING, length / MAX_GIFT_SPOTS);
   const result: [number, number][] = [];
-  for (let d = START_LINE_AT + spacing; d < length; d += spacing) {
+  for (let d = START_LINE_AT + spacing; d < length - keepClear; d += spacing) {
     const i = Math.round(d / TRACK_STEP);
     const yaw = yawAlong(points, i);
     const side = GIFT_WEAVE * Math.sin((2 * Math.PI * d) / GIFT_WEAVE_LENGTH);
