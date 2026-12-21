@@ -33,7 +33,11 @@ export const formatTexture = (texture: THREE.Texture, size: number) => {
 type Textures = {
   highrise: THREE.Texture[];
   road: THREE.Texture;
+  snow: THREE.Texture; // one tile per unit of UV, repeat wrapping
 };
+
+// Metres of ground one tile of the snow texture covers, on terrain and floor
+export const SNOW_TILE = 12;
 
 // What a mesh is, stored on mesh.userData.surface. Roads get no collider
 // (they sit on the floor or the terrain); everything else is solid.
@@ -44,8 +48,6 @@ export type Surface = "building" | "road" | "terrain";
 // No single building covers that much; a terrain heightfield covers ~all of it.
 const TERRAIN_FOOTPRINT_SHARE = 0.3;
 
-const SNOW_MATERIAL = new THREE.MeshStandardMaterial({ color: "#f2f5fa" });
-
 /**
  * Sorts the imported meshes into buildings, roads and terrain and gives each
  * a material. Works in the model's own z-up units, so call it before the
@@ -55,6 +57,7 @@ export function processImportedGeometry(
   group: THREE.Group,
   textures: Textures
 ) {
+  const snowMaterial = new THREE.MeshStandardMaterial({ map: textures.snow });
   const highRiseMaterials = textures.highrise.map(
     (texture) =>
       new THREE.MeshStandardMaterial({
@@ -99,7 +102,8 @@ export function processImportedGeometry(
         (height > 0.5 && share >= TERRAIN_FOOTPRINT_SHARE)
       ) {
         surface = "terrain";
-        mesh.material = SNOW_MATERIAL;
+        setPlanUvs(mesh.geometry, SCALE / SNOW_TILE);
+        mesh.material = snowMaterial;
       } else if (height > 0.5) {
         surface = "building";
         if (height < 5) {
@@ -128,4 +132,39 @@ export function processImportedGeometry(
 
   // one line to check the sorting against what's in the Giraffe project
   console.info("city meshes:", counts);
+}
+
+/**
+ * Overwrites UVs with the plan position (model x, y, as the model is z-up),
+ * so a texture tiles at the same size whatever UVs the model came with.
+ */
+function setPlanUvs(geometry: THREE.BufferGeometry, tilesPerUnit: number) {
+  const position = geometry.getAttribute("position");
+  const uv = new Float32Array(position.count * 2);
+  for (let i = 0; i < position.count; i++) {
+    uv[i * 2] = position.getX(i) * tilesPerUnit;
+    uv[i * 2 + 1] = position.getY(i) * tilesPerUnit;
+  }
+  geometry.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+}
+
+export type Trimesh = { vertices: Float32Array; indices: Uint32Array };
+
+/** A mesh's triangles in world space, for a physics collider. */
+export function worldTrimesh(mesh: THREE.Mesh): Trimesh {
+  mesh.updateWorldMatrix(true, false);
+  const position = mesh.geometry.getAttribute("position");
+  const vertices = new Float32Array(position.count * 3);
+  const v = new THREE.Vector3();
+  for (let i = 0; i < position.count; i++) {
+    v.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld);
+    vertices[i * 3] = v.x;
+    vertices[i * 3 + 1] = v.y;
+    vertices[i * 3 + 2] = v.z;
+  }
+  const index = mesh.geometry.index;
+  const indices = index
+    ? Uint32Array.from(index.array)
+    : Uint32Array.from({ length: position.count }, (_, i) => i);
+  return { vertices, indices };
 }

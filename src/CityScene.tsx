@@ -1,6 +1,6 @@
 import { Plane, useTexture } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
-import { CuboidCollider, RigidBody } from "@react-three/rapier";
+import { CuboidCollider, RigidBody, useRapier } from "@react-three/rapier";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import {
@@ -9,6 +9,9 @@ import {
   isMesh,
   loader,
   processImportedGeometry,
+  SNOW_TILE,
+  Trimesh,
+  worldTrimesh,
 } from "./utils";
 import { nextPaint, requestModel, setStep, Step } from "./loading";
 import { CityLayout, layoutCity } from "./layout";
@@ -18,6 +21,7 @@ export const SCALE = 15;
 // Giraffe models are z-up; the game is y-up
 const CITY_ROTATION = new THREE.Euler(-Math.PI / 2, 0, 0);
 const NUMBER_OF_GIFTS = 200;
+const FLOOR_SIZE = 1000;
 
 export const CityScene = ({
   onSpawn,
@@ -28,6 +32,7 @@ export const CityScene = ({
   const [city, setCity] = useState<{
     meshes: THREE.Mesh[];
     layout: CityLayout;
+    colliders: Trimesh[];
   }>();
 
   const textures = {
@@ -35,8 +40,18 @@ export const CityScene = ({
       formatTexture(t, 1.0)
     ),
     road: formatTexture(useTexture(["./road.jpg"])[0], 1),
-    snow: formatTexture(useTexture(["./snow.jpg"])[0], 100),
+    snow: formatTexture(useTexture(["./ground/snow.png"])[0], 1),
   };
+  textures.snow.colorSpace = THREE.SRGBColorSpace;
+  // the ground is seen at a low angle; without this it blurs to flat white
+  // a few metres out
+  textures.snow.anisotropy = 8;
+  // same image, tiled across the floor plane's 0..1 UVs
+  const floorSnow = useMemo(() => {
+    const texture = textures.snow.clone();
+    texture.repeat.setScalar(FLOOR_SIZE / SNOW_TILE);
+    return texture;
+  }, [textures.snow]);
 
   useEffect(() => {
     // StrictMode runs this effect twice in dev; the first run stops at its
@@ -76,13 +91,18 @@ export const CityScene = ({
         const layout = layoutCity(meshes, NUMBER_OF_GIFTS);
         setStep("layout", "done");
 
-        // the colliders are built when React mounts the city below; the
+        // the colliders are created when React mounts the city below; the
         // effect after this one marks the step done
         step = "physics";
         setStep("physics", "active");
         await nextPaint();
         if (cancelled) return;
-        setCity({ meshes, layout });
+        const colliders = meshes
+          .filter((mesh) =>
+            ["building", "terrain"].includes(mesh.userData.surface)
+          )
+          .map(worldTrimesh);
+        setCity({ meshes, layout, colliders });
         onSpawn(layout.spawn);
       } catch (e) {
         setStep(step, "failed", e instanceof Error ? e.message : String(e));
@@ -93,9 +113,8 @@ export const CityScene = ({
     };
   }, []);
 
-  // Runs after the city's RigidBodies have mounted and built their
-  // colliders (children's effects run first); one more frame for the
-  // physics world to include them.
+  // Runs after CityColliders has created the colliders (children's effects
+  // run first); one more frame for the physics world to include them.
   useEffect(() => {
     if (city) {
       requestAnimationFrame(() => setStep("physics", "done"));
@@ -109,30 +128,11 @@ export const CityScene = ({
       {city && (
         <>
           <group scale={SCALE} rotation={CITY_ROTATION}>
-            {city.meshes.map((mesh, index) => {
-              if (mesh.userData.surface === "road") {
-                return (
-                  <primitive
-                    key={index}
-                    object={mesh}
-                    castShadow
-                    receiveShadow
-                  />
-                );
-              } else {
-                return (
-                  <RigidBody
-                    key={index}
-                    type="fixed"
-                    colliders="trimesh"
-                    // friction={1.0}
-                  >
-                    <primitive object={mesh} castShadow receiveShadow />
-                  </RigidBody>
-                );
-              }
-            })}
+            {city.meshes.map((mesh, index) => (
+              <primitive key={index} object={mesh} castShadow receiveShadow />
+            ))}
           </group>
+          <CityColliders shapes={city.colliders} />
           <Trees trees={city.layout.trees} />
           <Ramps ramps={city.layout.ramps} />
           <Gifts points={city.layout.gifts} />
@@ -154,19 +154,54 @@ export const CityScene = ({
           rotation={[-Math.PI / 2, 0, 0]}
           castShadow={false}
           receiveShadow={false}
-          args={[1000, 1000]}
+          args={[FLOOR_SIZE, FLOOR_SIZE]}
         >
           <meshStandardMaterial
-            color="#ffffff"
             polygonOffset
             polygonOffsetFactor={10}
-            map={textures.snow}
+            map={floorSnow}
           />
         </Plane>
       </RigidBody>
     </>
   );
 };
+
+/**
+ * Fixed triangle-mesh colliders for buildings and terrain. Roads get none
+ * (they lie on the floor or the terrain), and nor do instanced meshes: the
+ * auto collider used their base geometry at the origin, not each instance,
+ * which left an invisible obstacle where nothing is drawn.
+ *
+ * FIX_INTERNAL_EDGES: a body sliding across a triangle mesh can catch on the
+ * edges shared between triangles, as if each were a tiny step, and get
+ * knocked up or back. The flag makes rapier check each contact against the
+ * neighbouring triangles' normals and drop the ones from those edges.
+ * @react-three/rapier's trimesh args don't take flags, so this uses the
+ * rapier world directly.
+ */
+function CityColliders({ shapes }: { shapes: Trimesh[] }) {
+  const { world, rapier } = useRapier();
+  useEffect(() => {
+    const colliders = shapes.map(({ vertices, indices }) =>
+      world.createCollider(
+        rapier.ColliderDesc.trimesh(
+          vertices,
+          indices,
+          rapier.TriMeshFlags.FIX_INTERNAL_EDGES
+        )
+      )
+    );
+    return () =>
+      colliders.forEach((collider) => {
+        // the world may have been freed already, if Physics unmounted first
+        if (world.getCollider(collider.handle)) {
+          world.removeCollider(collider, false);
+        }
+      });
+  }, [world, rapier, shapes]);
+  return null;
+}
 
 // Sizes in game-world metres; the sled is about 1.7m long.
 const RAMP_WIDTH = 4;

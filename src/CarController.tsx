@@ -2,15 +2,14 @@ import {
   OrbitControls,
   PerspectiveCamera,
   Shadow,
-  useGLTF,
-  useKeyboardControls
+  useKeyboardControls,
 } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import {
   CoefficientCombineRule,
-  MeshCollider,
   RapierRigidBody,
   RigidBody,
+  RoundCuboidCollider,
   quat,
   useRapier,
   vec3,
@@ -33,6 +32,11 @@ export function CarController({ spawn }: { spawn?: THREE.Vector3 }) {
   const lean = useRef<THREE.Group>(null);
   const giraffe = useRef<THREE.Mesh>(null);
   const giraffeLean = useRef({ angle: 0, velocity: 0 });
+  // set by the jump key, used (or dropped) on the next frame
+  const jumpPressed = useRef(false);
+  // seconds left in which the ground is ignored, so the jump isn't undone
+  // while the sled is still within GROUND_CLEARANCE of where it left
+  const jumpLock = useRef(0);
 
   // put the sled at the spawn point, at rest and upright
   const respawn = () => {
@@ -79,12 +83,7 @@ export function CarController({ spawn }: { spawn?: THREE.Vector3 }) {
         (state) => state.jump,
         (pressed) => {
           if (pressed) {
-            // jump
-            if (!rigidBody.current) {
-              return;
-            }
-
-            rigidBody.current.applyImpulse({ x: 0, y: 1.1, z: 0 }, true);
+            jumpPressed.current = true;
           }
         }
       ),
@@ -111,21 +110,15 @@ export function CarController({ spawn }: { spawn?: THREE.Vector3 }) {
     // a long frame (tab switch, loading) would overshoot the upright spring
     const dt = Math.min(delta, 1 / 20);
 
-    const keys = get();
-    const input: DriveInput = {
-      throttle: (keys.forward ? 1 : 0) - (keys.back ? 1 : 0),
-      steer: (keys.left ? 1 : 0) - (keys.right ? 1 : 0),
-      boost: keys.shift,
-    };
-
-    // one ray down: grounded if it hits just below the runners, and the
-    // hit height is where the shadow goes
+    // One ray down. On the ground if it hits just below the runners on
+    // something no steeper than MIN_GROUND_NORMAL_Y allows; the hit normal
+    // is the slope to drive along, and the hit height is where the shadow goes.
     const position = vec3(body.translation());
     const ray = new rapier.Ray(
       { x: position.x, y: position.y + 0.25, z: position.z },
       { x: 0, y: -1, z: 0 }
     );
-    const hit = world.castRay(
+    const hit = world.castRayAndGetNormal(
       ray,
       SHADOW_RAY_LENGTH,
       true,
@@ -134,10 +127,30 @@ export function CarController({ spawn }: { spawn?: THREE.Vector3 }) {
       undefined,
       body
     );
-    const grounded =
-      hit !== null && hit.timeOfImpact <= 0.25 + GROUND_CLEARANCE;
+    jumpLock.current = Math.max(0, jumpLock.current - dt);
+    const ground =
+      hit !== null &&
+      hit.timeOfImpact <= 0.25 + GROUND_CLEARANCE &&
+      hit.normal.y >= MIN_GROUND_NORMAL_Y &&
+      jumpLock.current === 0
+        ? new THREE.Vector3(hit.normal.x, hit.normal.y, hit.normal.z)
+        : null;
 
-    const heading = driveSled(body, input, grounded, dt);
+    // jump only from the ground; a press in the air is dropped, not saved
+    const jump = jumpPressed.current && ground !== null;
+    jumpPressed.current = false;
+    if (jump) {
+      jumpLock.current = JUMP_LOCK;
+    }
+
+    const keys = get();
+    const input: DriveInput = {
+      throttle: (keys.forward ? 1 : 0) - (keys.back ? 1 : 0),
+      steer: (keys.left ? 1 : 0) - (keys.right ? 1 : 0),
+      boost: keys.shift,
+      jump,
+    };
+    const heading = driveSled(body, input, ground, dt);
 
     // Lean into turns, by how hard the sled is being pushed sideways.
     // Sideways (centripetal) acceleration = forward speed × yaw rate. tanh
@@ -198,11 +211,14 @@ export function CarController({ spawn }: { spawn?: THREE.Vector3 }) {
 
       <RigidBody
         colliders={false}
-        restitution={0.2}
         // grip and drag come from driveSled; contact friction would add an
         // unknown extra drag on top, and Min stops the ground's 0.5 averaging in
         friction={0}
         frictionCombineRule={CoefficientCombineRule.Min}
+        // no bounce off anything: the floor's 0.5 averaged in made every
+        // landing a hop
+        restitution={0}
+        restitutionCombineRule={CoefficientCombineRule.Min}
         ref={rigidBody}
         includeInvisible
         density={2.0}
@@ -218,9 +234,18 @@ export function CarController({ spawn }: { spawn?: THREE.Vector3 }) {
         <group ref={lean}>
           <Sled scale={0.2} giraffeRef={giraffe} />
         </group>
-        <MeshCollider type="hull">
-          <CarCollision scale={0.2} visible={false} />
-        </MeshCollider>
+        {/* A box with rounded edges, the size of the old hull (0.55 × 0.39 ×
+            1.31m, bottom at the runners). Sharp corners caught on every
+            seam and kerb; rounded ones ride up over small steps. */}
+        <RoundCuboidCollider
+          args={[
+            0.275 - SLED_ROUNDING,
+            0.196 - SLED_ROUNDING,
+            0.655 - SLED_ROUNDING,
+            SLED_ROUNDING,
+          ]}
+          position={[0, 0.196, 0]}
+        />
       </RigidBody>
       <group ref={shadow} scale={1.3}>
         <Shadow
@@ -235,27 +260,33 @@ export function CarController({ spawn }: { spawn?: THREE.Vector3 }) {
 }
 
 // Handling. Speeds in m/s, rates per second.
-const MAX_SPEED = 12;
-const BOOST_SPEED = 20; // holding shift
-const REVERSE_SPEED = 4;
-const ACCEL = 8; // m/s² towards the target speed
-const BOOST_ACCEL = 14;
-const BRAKE = 18; // m/s² when pressing against the direction of travel
+const MAX_SPEED = 24; // ~86 km/h
+const BOOST_SPEED = 36; // holding shift
+const REVERSE_SPEED = 6;
+const ACCEL = 16; // m/s² towards the target speed: 0 to MAX_SPEED in 1.5s
+const BOOST_ACCEL = 24;
+const BRAKE = 36; // m/s² when pressing against the direction of travel
 const COAST_DRAG = 0.6; // decay rate with no throttle: speed × e^(-0.6t), ~45% lost per second
 const GRIP = 8; // how fast sideways sliding dies away; lower drifts more
 const TURN_RATE = 2.4; // rad/s at full steer
 const FULL_STEER_SPEED = 3; // below this speed, steering is scaled down...
 const MIN_STEER = 0.35; // ...to this fraction, so you can still turn from a stop
 const AIR_STEER = 0.5; // fraction of turn rate while airborne
-const UPRIGHT_STIFFNESS = 25; // spring pulling pitch and roll back to level
+const UPRIGHT_STIFFNESS = 25; // spring turning pitch and roll to the slope (level in the air)
 const UPRIGHT_DAMPING = 6;
 const GROUND_CLEARANCE = 0.15; // ray length below the runners that still counts as grounded
-const CAMERA_FOLLOW = 4.7; // matches the old 0.075 lerp per frame at 60fps
+const MIN_GROUND_NORMAL_Y = 0.6; // steeper than ~53° is a wall, not ground
+const JUMP_SPEED = 4; // m/s off the ground: ~0.8m high, ~0.8s in the air
+const JUMP_LOCK = 0.15; // s; by then the sled is ~0.5m up
+const SLED_ROUNDING = 0.12; // m, radius of the collider's edges
+// Camera follow rate, per second (exponential smoothing). It trails about
+// speed / CAMERA_FOLLOW behind its 5m offset: 3m more at top speed.
+const CAMERA_FOLLOW = 8;
 const SHADOW_RAY_LENGTH = 50;
 
-// Lean (visual only). Full lock at 12 m/s is about 29 m/s² sideways.
+// Lean (visual only). Full lock at 24 m/s is about 58 m/s² sideways.
 const MAX_LEAN = 0.4; // rad, ~23°
-const LEAN_FULL_ACCEL = 20; // m/s² sideways for ~76% of MAX_LEAN
+const LEAN_FULL_ACCEL = 40; // m/s² sideways for ~76% of MAX_LEAN
 const LEAN_RESPONSE = 8; // how quickly the sled settles into its lean
 const GIRAFFE_EXTRA_LEAN = 0.6; // giraffe leans this much more than the sled
 const GIRAFFE_STIFFNESS = 120;
@@ -267,6 +298,7 @@ type DriveInput = {
   throttle: number; // -1 reverse/brake .. 1 forward
   steer: number; // -1 right .. 1 left
   boost: boolean;
+  jump: boolean; // only acted on when on the ground
 };
 
 const moveTowards = (value: number, target: number, maxStep: number) =>
@@ -278,15 +310,19 @@ const moveTowards = (value: number, target: number, maxStep: number) =>
  * - forward speed accelerates towards a target speed, or coasts down
  * - sideways speed decays exponentially (grip), so the sled goes where it points
  * - yaw rate is set directly from steering, so there is no spin to build up
- * - a damped spring rotates pitch and roll back towards level
- * Vertical velocity is left to physics, so ramps, jumps and gravity still work.
+ * - on the ground, these happen in the ground's plane, so the sled follows
+ *   slopes; speed away from the ground is removed, so seams and bumps can't
+ *   launch it (leaving a ramp's lip still does: the ray stops finding ground)
+ * - a damped spring rotates pitch and roll towards the ground's slope, or
+ *   level in the air
+ * Falling is left to physics, so ramps, jumps and gravity still work.
  * Takes plain input so another racer could drive with its own.
- * Returns the heading on the ground plane.
+ * Returns the heading on the horizontal plane.
  */
 function driveSled(
   body: RapierRigidBody,
   input: DriveInput,
-  grounded: boolean,
+  ground: THREE.Vector3 | null, // the ground's normal, or null in the air
   dt: number
 ) {
   const q = quat(body.rotation());
@@ -296,13 +332,21 @@ function driveSled(
     heading.set(0, 0, 1);
   }
   heading.normalize();
-  const side = new THREE.Vector3().crossVectors(heading, UP);
+  const up = ground ?? UP;
+  const forward = heading
+    .clone()
+    .addScaledVector(up, -heading.dot(up))
+    .normalize();
+  const side = new THREE.Vector3().crossVectors(forward, up);
 
   const v = vec3(body.linvel());
-  let along = v.dot(heading);
+  let along = v.dot(forward);
 
-  if (grounded) {
+  if (ground) {
     let sideways = v.dot(side);
+    // keep falling into the ground (gravity settles the sled) but not
+    // rising off it, unless jumping
+    const away = input.jump ? JUMP_SPEED : Math.min(v.dot(up), 0);
 
     if (input.throttle !== 0) {
       const target =
@@ -319,11 +363,11 @@ function driveSled(
     sideways *= Math.exp(-GRIP * dt);
 
     body.setLinvel(
-      heading
+      forward
         .clone()
         .multiplyScalar(along)
         .addScaledVector(side, sideways)
-        .setY(v.y),
+        .addScaledVector(up, away),
       true
     );
   }
@@ -332,11 +376,12 @@ function driveSled(
   const steerScale =
     THREE.MathUtils.clamp(Math.abs(along) / FULL_STEER_SPEED, MIN_STEER, 1) *
     (along < -0.5 ? -1 : 1) *
-    (grounded ? 1 : AIR_STEER);
+    (ground ? 1 : AIR_STEER);
   const yawRate = input.steer * TURN_RATE * steerScale;
 
-  // up × worldUp is the axis that levels the sled, scaled by sin(tilt)
-  const tilt = UP.clone().applyQuaternion(q).cross(UP);
+  // sledUp × up is the axis that turns the sled onto the slope, scaled by
+  // sin(angle between them)
+  const tilt = UP.clone().applyQuaternion(q).cross(up);
   const w = vec3(body.angvel());
   w.x += (tilt.x * UPRIGHT_STIFFNESS - w.x * UPRIGHT_DAMPING) * dt;
   w.z += (tilt.z * UPRIGHT_STIFFNESS - w.z * UPRIGHT_DAMPING) * dt;
@@ -345,14 +390,3 @@ function driveSled(
 
   return heading;
 }
-
-function CarCollision(props: JSX.IntrinsicElements["group"]) {
-  const { nodes } = useGLTF("/carCollision.glb");
-  return (
-    <group {...props} dispose={null}>
-      <primitive object={nodes.Convex_Hull} />
-    </group>
-  );
-}
-
-useGLTF.preload("/carCollision.glb");
