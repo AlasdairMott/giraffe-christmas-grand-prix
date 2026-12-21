@@ -82,7 +82,7 @@ const BRAKE_TIME = 1;
 // from items and pads, for everyone.
 // Opponents' items. A boost waits for a road this straight; a snowball for
 // a sled nearly dead ahead, a candy cane for one anywhere in front, coal
-// for one close behind, a cracker for one close by. Held this long first,
+// or a snowman for one close behind, a cracker for one close by. Held this long first,
 // and used anyway after GIVE_UP.
 const BOOST_BEND = 0.25; // rad, ~15°, of turn in the road ahead
 const THINK_TIME = 0.5; // s
@@ -598,6 +598,7 @@ export function Race({
       case "candy-cane":
         return near(60, (a) => a < 1) || giveUp;
       case "coal":
+      case "snowman":
         return near(15, (a) => a > 2.6) || giveUp; // within ~30° of behind
       case "cracker":
         return near(CRACKER_RADIUS - 1, () => true) || giveUp;

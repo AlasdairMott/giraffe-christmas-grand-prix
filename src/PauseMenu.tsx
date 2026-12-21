@@ -81,7 +81,8 @@ export function PauseMenu({
               Race {LAPS} laps of the road you drew, against {OPPONENTS} other
               sleds. Press forward in the last half second before Go for a
               fast start; any earlier and you stall. Drive through a present to get an item: a boost, a
-              snowball, a lump of coal to drop behind you, a candy cane that
+              snowball, a lump of coal to drop behind you, a snowman to drop
+              that bursts when it's hit, spinning out everyone near, a candy cane that
               chases the sled in front, or a cracker that spins out anyone
               close by. Far behind, you might get Santa's sleigh, which flies
               you up the track. You hold one at a time, and the other sleds

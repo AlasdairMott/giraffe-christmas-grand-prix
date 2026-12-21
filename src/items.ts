@@ -7,13 +7,14 @@ import {
   playCracker,
   playDrop,
   playSleighBells,
+  playSnowmanBurst,
   playSpin,
   playThrow,
 } from "./sfx";
 import { Flight, SLEIGH_TIME, takeOff } from "./sleigh";
 
 // Items: what a present gives a sled, one at a time, and what happens when
-// it's used. Thrown things and dropped coal live here, moved by
+// it's used. Thrown things, dropped coal and snowmen live here, moved by
 // updateItems() each frame and drawn by ItemsWorld. Hits are found by
 // distance to each sled, not by physics.
 
@@ -21,14 +22,24 @@ export type Item =
   | "boost"
   | "snowball"
   | "coal"
+  | "snowman"
   | "candy-cane"
   | "cracker"
   | "sleigh";
-export const ITEMS: Item[] = ["boost", "snowball", "coal", "candy-cane", "cracker", "sleigh"];
+export const ITEMS: Item[] = [
+  "boost",
+  "snowball",
+  "coal",
+  "snowman",
+  "candy-cane",
+  "cracker",
+  "sleigh",
+];
 export const ITEM_NAMES: Record<Item, string> = {
   boost: "Boost",
   snowball: "Snowball",
   coal: "Lump of coal",
+  snowman: "Snowman",
   "candy-cane": "Candy cane",
   cracker: "Christmas cracker",
   sleigh: "Santa's sleigh",
@@ -39,6 +50,7 @@ export const ITEM_NAMES: Record<Item, string> = {
 // gets things to defend with, the back things to catch up with.
 const ODDS: Record<Exclude<Item, "sleigh">, [leader: number, last: number]> = {
   coal: [4, 1],
+  snowman: [2, 1],
   snowball: [3, 2],
   cracker: [1, 2],
   "candy-cane": [1, 3],
@@ -180,17 +192,37 @@ type Coal = { position: THREE.Vector3; owner: Sled; age: number };
 const COAL_RADIUS = 1; // metres
 const MAX_COAL = 20; // the oldest goes when there are more
 
+// A snowman stands where it was dropped, facing back the way the sled came,
+// until someone drives into it; then it bursts, spinning out every sled
+// within BLAST_RADIUS, which is about the road's width.
+type Snowman = {
+  position: THREE.Vector3;
+  yaw: number;
+  owner: Sled;
+  age: number;
+};
+const SNOWMAN_RADIUS = 1.2; // metres: its base, and half a sled
+export const BLAST_RADIUS = 4; // metres
+const MAX_SNOWMEN = 10; // the oldest goes when there are more
+// A burst: drawn as puffs of snow flying out to BLAST_RADIUS
+type Burst = { position: THREE.Vector3; age: number };
+export const BURST_TIME = 0.6; // seconds
+
 // A cracker's bang: drawn as a ring growing out to CRACKER_RADIUS.
 type Bang = { position: THREE.Vector3; age: number };
 export const BANG_TIME = 0.35; // seconds
 
 export const thrown: Thrown[] = [];
 export const coal: Coal[] = [];
+export const snowmen: Snowman[] = [];
+export const bursts: Burst[] = [];
 export const bangs: Bang[] = [];
 
 export function clearItems() {
   thrown.length = 0;
   coal.length = 0;
+  snowmen.length = 0;
+  bursts.length = 0;
   bangs.length = 0;
 }
 
@@ -219,11 +251,18 @@ export function fireItem(
       age: 0,
     });
     playThrow(level);
-  } else if (item === "coal") {
+  } else if (item === "coal" || item === "snowman") {
     const behind = at.clone().addScaledVector(heading, -1.6);
     behind.y = groundAt(behind.x, behind.z, at.y + CLIMB).y;
-    coal.push({ position: behind, owner: sled, age: 0 });
-    if (coal.length > MAX_COAL) coal.shift();
+    if (item === "coal") {
+      coal.push({ position: behind, owner: sled, age: 0 });
+      if (coal.length > MAX_COAL) coal.shift();
+    } else {
+      // facing back, towards whoever's following
+      const yaw = Math.atan2(-heading.x, -heading.z);
+      snowmen.push({ position: behind, yaw, owner: sled, age: 0 });
+      if (snowmen.length > MAX_SNOWMEN) snowmen.shift();
+    }
     playDrop(level);
   } else if (item === "sleigh") {
     // out of a race there's no track to fly along: a boost instead
@@ -270,25 +309,49 @@ export function updateItems(dt: number) {
     if (hitsSled(c.position, c.owner, c.age, COAL_RADIUS)) coal.splice(i, 1);
   }
 
+  for (let i = snowmen.length - 1; i >= 0; i--) {
+    const man = snowmen[i];
+    man.age += dt;
+    const hit = within(man.position, man.owner, man.age, SNOWMAN_RADIUS);
+    if (!hit.length) continue;
+    snowmen.splice(i, 1);
+    within(man.position, man.owner, man.age, BLAST_RADIUS).forEach(spinOut);
+    bursts.push({ position: man.position.clone(), age: 0 });
+    playSnowmanBurst(levelAt(man.position));
+  }
+
+  for (let i = bursts.length - 1; i >= 0; i--) {
+    bursts[i].age += dt;
+    if (bursts[i].age > BURST_TIME) bursts.splice(i, 1);
+  }
+
   for (let i = bangs.length - 1; i >= 0; i--) {
     bangs[i].age += dt;
     if (bangs[i].age > BANG_TIME) bangs.splice(i, 1);
   }
 }
 
-// Spins out the first sled within `radius` of p (its owner only after
-// OWN_GRACE). Whether it hit one.
-function hitsSled(p: THREE.Vector3, owner: Sled, age: number, radius: number) {
+// The sleds within `radius` of p on the ground plane and about level with
+// it; its owner only after OWN_GRACE, so a dropper isn't caught by what it
+// just dropped
+function within(p: THREE.Vector3, owner: Sled, age: number, radius: number) {
+  const found: Sled[] = [];
   for (const sled of sleds) {
     if (sled === owner && age < OWN_GRACE) continue;
     const q = position(sled);
     if (!q) continue;
     if (Math.hypot(q.x - p.x, q.z - p.z) < radius && Math.abs(q.y - p.y) < 1.5) {
-      spinOut(sled);
-      return true;
+      found.push(sled);
     }
   }
-  return false;
+  return found;
+}
+
+// Spins out the first sled within `radius` of p. Whether it hit one.
+function hitsSled(p: THREE.Vector3, owner: Sled, age: number, radius: number) {
+  const [sled] = within(p, owner, age, radius);
+  if (sled) spinOut(sled);
+  return sled !== undefined;
 }
 
 // Turns a candy cane towards the nearest sled within HOMING_CONE of its

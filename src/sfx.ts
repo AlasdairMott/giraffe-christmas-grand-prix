@@ -261,6 +261,16 @@ export function playCracker(level: number) {
   burst(ctx, t, "lowpass", 300, 0.6 * level, 0.005, 0.45);
 }
 
+/** A snowman bursting: a deep, soft whump, and snow scattering after it. */
+export function playSnowmanBurst(level: number) {
+  if (level < 0.03) return;
+  const ctx = context();
+  const t = ctx.currentTime;
+  tone(ctx, t, "sine", 110, 38, 0.7 * level, 0.004, 0.32);
+  burst(ctx, t, "lowpass", 600, 0.7 * level, 0.006, 0.35);
+  burst(ctx, t + 0.04, "bandpass", 2500, 0.25 * level, 0.02, 0.5);
+}
+
 /** Spun out: a falling, wobbling whistle and a scrape of snow. */
 export function playSpin(level: number) {
   if (level < 0.03) return;
