@@ -82,6 +82,8 @@ export function randomItem(race?: RaceSpot) {
 }
 
 export const ITEM_BOOST = 2; // seconds of boost from the item
+// seconds of boost from a rocket start: the throttle pressed just before Go
+export const ROCKET_BOOST = 1;
 export const SPIN_TIME = 1; // seconds a hit sled spins: one turn
 export const CRACKER_RADIUS = 5; // metres
 

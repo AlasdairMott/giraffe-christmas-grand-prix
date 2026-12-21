@@ -18,6 +18,7 @@ const BOOST_RUSH = 0.5; // the swell as a boost starts...
 const BOOST_LEVEL = 0.22; // ...settling to this while it lasts
 const BOOST_TOP_SPEED = 36; // m/s, where the wind's pitch stops rising
 const MUSIC_LEVEL = 0.3; // about -10dB, under the effects
+const MUSIC_GLIDE = 0.6; // seconds a change of the music's speed takes
 
 let output: GainNode | undefined;
 function context() {
@@ -166,6 +167,33 @@ export function playSleighBells(level: number, seconds: number) {
       tone(ctx, t0 + t + k * 0.012, "sine", f, f, 0.06 * level * fade, 0.002, 0.09);
     }
     burst(ctx, t0 + t, "highpass", 6000, 0.05 * level * fade, 0.001, 0.04);
+  }
+}
+
+/** A stalled start: the engine coughing three times. */
+export function playStall() {
+  const ctx = context();
+  const t = ctx.currentTime;
+  for (let i = 0; i < 3; i++) {
+    tone(ctx, t + i * 0.14, "sawtooth", 90, 55, 0.25, 0.005, 0.1);
+    burst(ctx, t + i * 0.14, "lowpass", 400, 0.2, 0.003, 0.08);
+  }
+}
+
+/**
+ * A firework: a whistle rising for the `rise` seconds it climbs, then a
+ * boom under a crack, and a crackle as the sparks spread. The same
+ * loudness wherever it is: they're meant to be heard over the race.
+ */
+export function playFirework(rise: number) {
+  const ctx = context();
+  const t = ctx.currentTime;
+  tone(ctx, t, "sine", 900, 2200, 0.05, rise * 0.9, rise * 0.1);
+  const bang = t + rise;
+  burst(ctx, bang, "lowpass", 500, 0.5, 0.004, 0.6);
+  burst(ctx, bang, "highpass", 2500, 0.25, 0.002, 0.15);
+  for (let i = 0; i < 8; i++) {
+    burst(ctx, bang + 0.25 + Math.random() * 0.8, "highpass", 4000, 0.08, 0.001, 0.03);
   }
 }
 
@@ -351,21 +379,42 @@ export function setBoostSound(on: boolean, speed = 0) {
   }
 }
 
+let music: AudioBufferSourceNode | undefined;
+let musicRate = 1;
+
 /** Loops the music until the returned function is called. */
 export function playMusic(buffer: AudioBuffer) {
   const ctx = context();
   const source = ctx.createBufferSource();
   source.buffer = buffer;
   source.loop = true;
+  source.playbackRate.value = musicRate;
   const gain = ctx.createGain();
   gain.gain.value = MUSIC_LEVEL;
   source.connect(gain).connect(ctx.destination);
   source.start();
+  music = source;
   return () => {
     const t = ctx.currentTime;
     gain.gain.setTargetAtTime(0, t, 0.1);
     source.stop(t + 0.5);
+    if (music === source) music = undefined;
   };
+}
+
+/**
+ * The music's speed, 1 as recorded. Its pitch goes up with it, as a tape
+ * played faster. Glides there over MUSIC_GLIDE seconds.
+ */
+export function setMusicRate(rate: number) {
+  if (rate === musicRate) return;
+  musicRate = rate;
+  if (!music) return;
+  const t = context().currentTime;
+  const speed = music.playbackRate;
+  speed.cancelScheduledValues(t);
+  speed.setValueAtTime(speed.value, t);
+  speed.linearRampToValueAtTime(rate, t + MUSIC_GLIDE);
 }
 
 /** The countdown: a short low beep for 3, 2 and 1, a long high one for Go. */

@@ -15,9 +15,9 @@ import {
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { Controls } from "./enums";
-import { emptyKit, newKit, setPlayerItem, Sled } from "./items";
+import { emptyKit, newKit, ROCKET_BOOST, setPlayerItem, Sled } from "./items";
 import type { Placement } from "./layout";
-import { getRace } from "./raceState";
+import { getRace, onGrid, RaceView } from "./raceState";
 import { DriveInput, IDLE, MAX_SPEED, placeAt } from "./driving";
 import type { Autopilot } from "./Race";
 import { Racer, RacerFrame } from "./Racer";
@@ -27,6 +27,7 @@ import {
   playEmpty,
   playHit,
   playJump,
+  playStall,
   setBoostSound,
 } from "./sfx";
 
@@ -34,7 +35,8 @@ const DEFAULT_SPAWN: Placement = { position: new THREE.Vector3(0, 3, 0), yaw: 0 
 
 /**
  * The player's sled: keyboard in, follow camera out. After the finish the
- * race's autopilot drives instead and the camera circles the sled.
+ * race's autopilot drives instead and the camera circles the sled. Before
+ * the first countdown on a course the race flies the camera (flyover.ts).
  */
 export function CarController({
   bodyRef,
@@ -66,12 +68,26 @@ export function CarController({
   // where the sled was last frame, to tell a respawn from driving
   const last = useRef<THREE.Vector3>();
   const lastHit = useRef(0); // performance.now() of the last hit sound
-  // how far round the sled the finish camera has swung, radians
+  // how far round the sled the finish camera has swung, radians, and how
+  // far above the sled it's looking, metres
   const swing = useRef(0);
+  const lookUp = useRef(0);
   const driftSwing = useRef(0); // and how far out of a drift, radians
   const wasReady = useRef(false); // a drift's boost, last frame
   // the camera's position relative to the sled
   const offset = useRef(new THREE.Vector3());
+  // the start: the race's phase last frame, how long the throttle's been
+  // held through the countdown, and seconds left of a stall
+  const lastPhase = useRef<RaceView["phase"]>();
+  const held = useRef(0);
+  const stall = useRef(0);
+  // camera shake: trauma, 0 to 1, and the time the shake's noise is at
+  const trauma = useRef(0);
+  const shakeTime = useRef(0);
+  const wasSpinning = useRef(false);
+
+  const addTrauma = (amount: number) =>
+    (trauma.current = Math.min(1, trauma.current + amount));
 
   const respawn = (placement = spawn ?? DEFAULT_SPAWN) => {
     if (bodyRef.current) {
@@ -175,19 +191,36 @@ export function CarController({
     const use = usePressed.current;
     jumpPressed.current = false;
     usePressed.current = false;
-    // held on the grid until the countdown ends
+    const keys = get();
     const { on, phase } = getRace();
-    if (on && (phase === "waiting" || phase === "countdown")) {
+    const was = lastPhase.current;
+    lastPhase.current = phase;
+    // held on the grid until the countdown ends, timing how long the
+    // throttle's been held through it
+    if (on && onGrid(phase)) {
+      held.current = phase === "countdown" && keys.forward ? held.current + dt : 0;
       return IDLE;
     }
+    // Go: a rocket start if the throttle went down within ROCKET_WINDOW of
+    // it, a stall if it's been held longer
+    if (was === "countdown" && held.current > 0) {
+      if (held.current <= ROCKET_WINDOW) {
+        sled.kit.boost = Math.max(sled.kit.boost, ROCKET_BOOST);
+      } else {
+        stall.current = STALL_TIME;
+        playStall();
+      }
+    }
+    held.current = 0;
+    stall.current = Math.max(0, stall.current - dt);
     // after the finish, the race drives
     if (on && phase === "finished" && autopilot?.current) {
       return autopilot.current(body, dt);
     }
     if (use && !sled.kit.item) playEmpty();
-    const keys = get();
     return {
-      throttle: (keys.forward ? 1 : 0) - (keys.back ? 1 : 0),
+      throttle:
+        stall.current > 0 ? 0 : (keys.forward ? 1 : 0) - (keys.back ? 1 : 0),
       steer: (keys.left ? 1 : 0) - (keys.right ? 1 : 0),
       boost: false, // Racer boosts from the sled's items
       jump,
@@ -202,6 +235,7 @@ export function CarController({
     position,
     heading,
     jumped,
+    landed,
     boosting,
     drift,
     driftReady,
@@ -223,7 +257,21 @@ export function CarController({
       !last.current || last.current.distanceTo(position) > CUT_DISTANCE;
     last.current = position;
     const { on, phase } = getRace();
+    // the race has the camera
+    if (on && phase === "intro") return;
     const finished = on && phase === "finished";
+
+    // Camera shake, after Squirrel Eiserloh's trauma model ("Juicing Your
+    // Cameras With Math", GDC 2016): knocks add trauma, which wears off
+    // steadily, and the shake is trauma squared, so small knocks barely
+    // show and big ones show a lot
+    const spinning = sled.kit.spin > 0;
+    if (spinning && !wasSpinning.current) addTrauma(SPIN_TRAUMA);
+    wasSpinning.current = spinning;
+    if (landed > LAND_MIN) {
+      addTrauma(LAND_TRAUMA * Math.min((landed - LAND_MIN) / LAND_RANGE, 1));
+    }
+    trauma.current = Math.max(0, trauma.current - TRAUMA_DECAY * dt);
     const rate = finished
       ? FINISH_FOLLOW
       : flying
@@ -249,7 +297,16 @@ export function CarController({
         c.position.lerp(goal.add(position), smoothing);
         offset.current.subVectors(c.position, position);
       }
-      c.lookAt(position);
+      lookUp.current += ((finished ? FINISH_LOOK_UP : 0) - lookUp.current) * smoothing;
+      c.lookAt(position.x, position.y + lookUp.current, position.z);
+      const shake = trauma.current ** 2;
+      if (shake > 0) {
+        shakeTime.current += dt;
+        const t = shakeTime.current * SHAKE_RATE;
+        c.rotateX(SHAKE_PITCH * shake * wobble(t, 0));
+        c.rotateY(SHAKE_YAW * shake * wobble(t, 1));
+        c.rotateZ(SHAKE_ROLL * shake * wobble(t, 2));
+      }
 
       // wider the faster it goes, and wider still while boosting
       const fov = finished
@@ -286,7 +343,9 @@ export function CarController({
           const now = performance.now();
           if (speed < HIT_MIN || now - lastHit.current < HIT_GAP) return;
           lastHit.current = now;
-          playHit(Math.min(speed / HIT_FULL, 1), kind);
+          const strength = Math.min(speed / HIT_FULL, 1);
+          playHit(strength, kind);
+          addTrauma(HIT_TRAUMA * strength);
         }}
       />
     </>
@@ -322,6 +381,9 @@ const FINISH_DISTANCE = 6.5;
 const FINISH_HEIGHT = 1.6;
 const FINISH_SWING = 0.35; // rad/s
 const FINISH_FOLLOW = 3;
+// ...and looking at a point this far above the sled, level, so the sled
+// sits low and the fireworks (see Race) show in the sky above it
+const FINISH_LOOK_UP = 1.5;
 
 // Hit sounds: hitting something at HIT_MIN m/s or more (head on) is heard,
 // at full volume from HIT_FULL; at most one every HIT_GAP ms, as a scrape
@@ -329,3 +391,33 @@ const FINISH_FOLLOW = 3;
 const HIT_MIN = 2;
 const HIT_FULL = 15;
 const HIT_GAP = 120;
+
+// The start. The throttle pressed within ROCKET_WINDOW seconds of Go, and
+// held, boosts for ROCKET_BOOST; held down any longer, it stalls for
+// STALL_TIME.
+const ROCKET_WINDOW = 0.5;
+const STALL_TIME = 0.5;
+
+// Camera shake. Trauma added by a hit at HIT_FULL, by being spun out, and
+// by landing at LAND_MIN + LAND_RANGE m/s or faster; less for a softer
+// landing, none below LAND_MIN (a hop lands at ~2.5, dropping onto the
+// grid at ~4.4). A full shake (trauma 1) wears off in 1 / TRAUMA_DECAY s.
+const HIT_TRAUMA = 0.6;
+const SPIN_TRAUMA = 0.5;
+const LAND_TRAUMA = 0.6;
+const LAND_MIN = 5;
+const LAND_RANGE = 7;
+const TRAUMA_DECAY = 1.2; // per second
+// At full trauma: radians each way, and how fast it wobbles
+const SHAKE_PITCH = 0.06;
+const SHAKE_YAW = 0.06;
+const SHAKE_ROLL = 0.1;
+const SHAKE_RATE = 25; // rad/s, of the slowest of the noise's sines
+
+// Smooth noise, about -1 to 1: three sines at unrelated rates summed, at a
+// different phase for each axis
+const wobble = (t: number, axis: number) =>
+  (Math.sin(t + axis * 1.7) +
+    0.6 * Math.sin(2.13 * t + axis * 4.1) +
+    0.3 * Math.sin(3.71 * t + axis * 2.3)) /
+  1.9;

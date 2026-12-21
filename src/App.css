@@ -349,16 +349,12 @@ a:hover {
   pointer-events: none;
 }
 
-/* the finish: over the game, which keeps running behind it */
-/* low, so the sled can be watched driving round behind it */
+/* the finish: top left, in place of lap, place and item, so the sled
+   can be watched driving round, with the fireworks over it */
 .race-result {
   position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  padding-bottom: 48px;
-  pointer-events: none;
+  top: 12px;
+  left: 12px;
 }
 
 .hud-warning {
@@ -387,6 +383,58 @@ a:hover {
   background: rgba(48, 0, 146, 0.6);
 }
 
-.race-result .menu {
-  pointer-events: auto;
+/* everyone's place and time; yours in bold, still racing as a dash */
+.results {
+  width: 100%;
+  margin: 0 0 8px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.results td {
+  padding: 2px 0;
+}
+
+.results td:last-child {
+  text-align: right;
+}
+
+.results-you {
+  font-weight: 600;
+}
+
+/* the sled's paint, as on the map */
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 8px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6);
+}
+
+/* a new place: shown bigger for a moment */
+.hud-place {
+  display: inline-block;
+  animation: place-pop 0.3s ease-out;
+}
+
+@keyframes place-pop {
+  from {
+    transform: scale(1.3);
+  }
+}
+
+/* through the flyover before the first countdown */
+.hud-hint {
+  position: absolute;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: rgba(48, 0, 146, 0.6);
+  color: white;
+  font-size: 13px;
+  pointer-events: none;
 }

@@ -62,7 +62,8 @@ export function advance(
 // published when something in it changes.
 export type RaceView = {
   on: boolean; // there's a loop to race on; false when driving freely
-  phase: "waiting" | "countdown" | "racing" | "finished";
+  // intro: the flyover before a course's first countdown
+  phase: "waiting" | "intro" | "countdown" | "racing" | "finished";
   countdown: number; // whole seconds left in the countdown
   go: boolean; // the first second of racing
   lap: number; // 1 to LAPS
@@ -71,7 +72,22 @@ export type RaceView = {
   time: number; // the player's finishing time, seconds
   // driving the wrong way round, or far off the road for a while
   warning: "" | "wrong-way" | "off-track";
+  // at the finish, everyone in place order; empty before. A new array
+  // only when the order or a time changes.
+  results: Result[];
 };
+
+/** One line of the results. */
+export type Result = {
+  name: string; // "You", or the sled's colour
+  color: string;
+  player: boolean;
+  time?: number; // finishing time, seconds; still racing if not set
+};
+
+/** Held on the grid: before the start, and through the flyover and countdown. */
+export const onGrid = (phase: RaceView["phase"]) =>
+  phase === "waiting" || phase === "intro" || phase === "countdown";
 
 export const NO_RACE: RaceView = {
   on: false,
@@ -83,6 +99,7 @@ export const NO_RACE: RaceView = {
   racers: 1,
   time: 0,
   warning: "",
+  results: [],
 };
 
 let view = NO_RACE;

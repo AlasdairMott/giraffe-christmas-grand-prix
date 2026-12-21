@@ -69,7 +69,8 @@ export function PauseMenu({
           {racing ? (
             <p>
               Race {LAPS} laps of the road you drew, against {OPPONENTS} other
-              sleds. Drive through a present to get an item: a boost, a
+              sleds. Press forward in the last half second before Go for a
+              fast start; any earlier and you stall. Drive through a present to get an item: a boost, a
               snowball, a lump of coal to drop behind you, a candy cane that
               chases the sled in front, or a cracker that spins out anyone
               close by. Far behind, you might get Santa's sleigh, which flies

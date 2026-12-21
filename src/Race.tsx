@@ -1,4 +1,4 @@
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import { quat, RapierRigidBody, vec3 } from "@react-three/rapier";
 import {
   createRef,
@@ -16,9 +16,11 @@ import {
   LAPS,
   NO_RACE,
   onCourse,
+  onGrid,
   OPPONENTS,
   Progress,
   RaceView,
+  Result,
   setRace,
   startProgress,
 } from "./raceState";
@@ -38,24 +40,29 @@ import {
   Kit,
   newKit,
   RaceSpot,
+  ROCKET_BOOST,
   sleds,
 } from "./items";
 import { setSleighTrack } from "./sleigh";
 import { dots, setMinimap } from "./minimap";
-import { playCountdown, playFinish, playLap } from "./sfx";
+import { clearFireworks, launch } from "./fireworks";
+import { FLYOVER_TIME, makeFlyover } from "./flyover";
+import { groundAt } from "./ground";
+import { playCountdown, playFinish, playLap, setMusicRate } from "./sfx";
 
 /** Drives the player's sled for it: on rails after the finish. */
 export type Autopilot = (body: RapierRigidBody, dt: number) => DriveInput;
 
-// Opponents' paint, one each; the player's sled keeps the model's red.
-const COLORS = [
-  "#2f6fdb",
-  "#1f8a4c",
-  "#e3b512",
-  "#7b3fc4",
-  "#f2f2f2",
-  "#262626",
-  "#e8579c",
+// Opponents' paint, one each, named by it in the results; the player's
+// sled keeps the model's red.
+const PAINT = [
+  { color: "#2f6fdb", name: "Blue" },
+  { color: "#1f8a4c", name: "Green" },
+  { color: "#e3b512", name: "Yellow" },
+  { color: "#7b3fc4", name: "Purple" },
+  { color: "#f2f2f2", name: "White" },
+  { color: "#262626", name: "Black" },
+  { color: "#e8579c", name: "Pink" },
 ];
 
 // Opponents steer by pure pursuit: aim at a point on the road ahead, further
@@ -92,10 +99,25 @@ const STUCK_SPEED = 2; // m/s
 const LOST_DISTANCE = 8; // metres past the road's edge
 const RESCUE_TIME = 2.5; // s
 const GO_TIME = 1; // s that "Go" stays up
+// The share of opponents that get a rocket start (see CarController)
+const ROCKET_CHANCE = 0.3;
+// The music on the last lap: a whole tone up, so 12% faster
+const LAST_LAP_MUSIC = 2 ** (2 / 12);
+// Fireworks when the player finishes: this many rockets, more for a win,
+// one every FIREWORK_GAP seconds, launched FIREWORK_AHEAD metres in front
+// of the camera and up to FIREWORK_SPREAD either side, so they're seen
+// wherever the finish camera has swung round to. Far enough that the
+// camera, moving at ~18 m/s, doesn't reach them before they fade.
+const FIREWORKS = 5;
+const WIN_FIREWORKS = 14;
+const FIREWORK_GAP = [0.2, 0.6];
+const FIREWORK_AHEAD = [55, 85];
+const FIREWORK_SPREAD = 20;
 
 type Opponent = {
   body: RefObject<RapierRigidBody>;
   color: string;
+  name: string;
   skill: number; // share of MAX_SPEED on a straight
   lane: number; // metres right of the centreline it keeps to
   weave: number; // metres it drifts either side of its lane
@@ -111,6 +133,7 @@ type Opponent = {
 
 type Clock = {
   phase: RaceView["phase"];
+  intro: number; // seconds into the flyover
   countdown: number; // seconds left
   beeped: number; // the last number of the countdown beeped for
   time: number; // seconds since the start
@@ -118,22 +141,28 @@ type Clock = {
   laps: number; // the most laps the player has finished, for the lap sound
   wrongWay: number; // seconds the player has been going the wrong way
   offTrack: number; // ...and far off the road
+  fireworks: number; // rockets still to launch
+  nextFirework: number; // seconds to the next
 };
 
 const startClock = (): Clock => ({
   phase: "waiting",
+  intro: 0,
   countdown: COUNTDOWN,
   beeped: COUNTDOWN + 1,
   time: 0,
   laps: 0,
   wrongWay: 0,
   offTrack: 0,
+  fireworks: 0,
+  nextFirework: 0,
 });
 
 /**
- * Laps of a drawn loop against OPPONENTS computer-driven sleds. Holds
- * everyone on the grid through a countdown, tracks how far each racer has
- * gone, and publishes the player's lap and place for the HUD.
+ * Laps of a drawn loop against OPPONENTS computer-driven sleds. Flies the
+ * camera over the course the first time, holds everyone on the grid
+ * through a countdown, tracks how far each racer has gone, and publishes
+ * the player's lap and place for the HUD.
  */
 export function Race({
   course,
@@ -164,7 +193,7 @@ export function Race({
     () =>
       Array.from({ length: OPPONENTS }, (_, i) => ({
         body: createRef<RapierRigidBody>(),
-        color: COLORS[i % COLORS.length],
+        ...PAINT[i % PAINT.length],
         skill: FASTEST - ((FASTEST - SLOWEST) * i) / Math.max(1, OPPONENTS - 1),
         lane: (((i % 3) - 1) * edge) / 2,
         weave: edge / 3,
@@ -182,6 +211,7 @@ export function Race({
     () => ({
       body: playerBody,
       color: "",
+      name: "",
       skill: CRUISE,
       lane: 0,
       weave: 0,
@@ -196,6 +226,31 @@ export function Race({
   // 1 when the player crosses the line, fading to 0; lights up the gate
   const flash = useRef(0);
   const gate = useMemo(() => loop.placement(0), [loop]);
+  const camera = useThree((state) => state.camera);
+  // The flyover plays once, before the first countdown on this course (a
+  // new course is a new Race); a restart goes straight to the countdown.
+  const flyover = useMemo(
+    () => makeFlyover(loop, width, grid[0], grid[grid.length - 1]),
+    [loop, width, grid]
+  );
+  const flown = useRef(false);
+  const skip = useRef(false); // any key or click, to skip the flyover
+  useEffect(() => {
+    const press = (event: Event) => {
+      // Escape pauses, and the flyover waits for it
+      if (!(event instanceof KeyboardEvent && event.key === "Escape")) {
+        skip.current = true;
+      }
+    };
+    window.addEventListener("keydown", press);
+    window.addEventListener("pointerdown", press);
+    return () => {
+      window.removeEventListener("keydown", press);
+      window.removeEventListener("pointerdown", press);
+    };
+  }, []);
+  // the results, kept while nobody's place or time changes (see RaceView)
+  const results = useRef<{ key: string; rows: Result[] }>({ key: "", rows: [] });
 
   // (Re)start: everyone back to the grid. The player is sent there by the
   // same `round` change, through CarController's resets.
@@ -203,6 +258,8 @@ export function Race({
     clock.current = startClock();
     playerProgress.current = undefined;
     clearItems();
+    clearFireworks();
+    setMusicRate(1);
     opponents.forEach((o, i) => {
       o.progress = undefined;
       o.finishedAt = undefined;
@@ -213,7 +270,14 @@ export function Race({
     });
   }, [round, opponents, grid, playerProgress]);
 
-  useEffect(() => () => setRace(NO_RACE), []);
+  useEffect(
+    () => () => {
+      setRace(NO_RACE);
+      clearFireworks();
+      setMusicRate(1);
+    },
+    []
+  );
 
   const pads = useMemo(() => findPads(loop, width), [loop, width]);
   useEffect(() => {
@@ -248,9 +312,16 @@ export function Race({
     const c = clock.current;
 
     if (c.phase === "waiting" && started) {
-      c.phase = "countdown";
+      c.phase = flown.current ? "countdown" : "intro";
+      flown.current = true;
+      skip.current = false;
     }
-    if (c.phase === "countdown") {
+    if (c.phase === "intro") {
+      c.intro += dt;
+      const done = skip.current || c.intro >= FLYOVER_TIME;
+      flyover.place(camera, done ? 1 : c.intro / FLYOVER_TIME);
+      if (done) c.phase = "countdown";
+    } else if (c.phase === "countdown") {
       c.countdown -= dt;
       // a beep as each number shows, and a higher one for Go
       const showing = Math.ceil(c.countdown);
@@ -262,6 +333,9 @@ export function Race({
         c.phase = "racing";
         c.time = 0;
         playCountdown(true);
+        opponents.forEach((o) => {
+          if (Math.random() < ROCKET_CHANCE) o.kit.boost = ROCKET_BOOST;
+        });
       }
     } else if (c.phase !== "waiting") {
       c.time += dt;
@@ -280,11 +354,34 @@ export function Race({
       c.playerFinishedAt = c.time;
       c.phase = "finished";
       playFinish();
+      const won = opponents.every((o) => o.finishedAt === undefined);
+      c.fireworks = won ? WIN_FIREWORKS : FIREWORKS;
     } else if (c.phase === "racing" && laps > c.laps) {
       // a lap done, the first time it's done (not again after reversing
       // back over the line)
       c.laps = laps;
-      playLap(laps === LAPS - 1);
+      const last = laps === LAPS - 1;
+      playLap(last);
+      if (last) setMusicRate(LAST_LAP_MUSIC);
+    }
+    c.nextFirework -= dt;
+    if (c.fireworks > 0 && c.nextFirework <= 0) {
+      c.fireworks--;
+      c.nextFirework = THREE.MathUtils.randFloat(FIREWORK_GAP[0], FIREWORK_GAP[1]);
+      const forward = camera.getWorldDirection(new THREE.Vector3()).setY(0).normalize();
+      const from = camera.position
+        .clone()
+        .addScaledVector(
+          forward,
+          THREE.MathUtils.randFloat(FIREWORK_AHEAD[0], FIREWORK_AHEAD[1])
+        )
+        .addScaledVector(
+          new THREE.Vector3(-forward.z, 0, forward.x),
+          THREE.MathUtils.randFloatSpread(2 * FIREWORK_SPREAD)
+        );
+      // from the ground, not a roof: the highest surface below the camera
+      from.y = groundAt(from.x, from.z, camera.position.y).y;
+      launch(from);
     }
 
     // going the wrong way round, or far off the road, for a while
@@ -339,6 +436,30 @@ export function Race({
         ? mine === undefined || o.finishedAt < mine
         : mine === undefined && (o.progress?.total ?? -Infinity) > player.total;
 
+    // At the finish, everyone in the same order: finishers by time, then
+    // the rest by how far they've gone
+    if (c.phase === "finished") {
+      const rows = [
+        { name: "You", color: PLAYER_COLOR, player: true, time: mine, total: player.total },
+        ...opponents.map((o) => ({
+          name: o.name,
+          color: o.color,
+          player: false,
+          time: o.finishedAt,
+          total: o.progress?.total ?? -Infinity,
+        })),
+      ].sort(
+        // unfinished minus unfinished is NaN, which falls through to total
+        (a, b) => (a.time ?? Infinity) - (b.time ?? Infinity) || b.total - a.total
+      );
+      const key = rows.map((r) => `${r.name} ${r.time}`).join();
+      if (key !== results.current.key) {
+        results.current = { key, rows: rows.map(({ total: _, ...row }) => row) };
+      }
+    } else if (results.current.rows.length) {
+      results.current = { key: "", rows: [] };
+    }
+
     setRace({
       on: true,
       phase: c.phase,
@@ -352,6 +473,7 @@ export function Race({
       place: 1 + opponents.filter(ahead).length,
       racers: OPPONENTS + 1,
       time: mine ?? 0,
+      results: results.current.rows,
       warning:
         c.offTrack > WARNING_DELAY
           ? "off-track"
@@ -363,9 +485,7 @@ export function Race({
 
   const drive = (o: Opponent, body: RapierRigidBody, dt: number): DriveInput => {
     const c = clock.current;
-    if (c.phase === "waiting" || c.phase === "countdown" || !o.progress) {
-      return IDLE;
-    }
+    if (onGrid(c.phase) || !o.progress) return IDLE;
     const position = vec3(body.translation());
     const velocity = vec3(body.linvel());
     const speed = Math.hypot(velocity.x, velocity.z);

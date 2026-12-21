@@ -3,7 +3,7 @@ import * as THREE from "three";
 // What's thrown up behind the runners: snow off the road, and sparks from a
 // drift. Each is one pool of particles for every sled, filled by spray()
 // and sparks() and drawn by SnowSpray. Each particle flies, falls, and
-// shrinks to nothing.
+// shrinks to nothing. The fireworks (fireworks.ts) use pools like these.
 
 export const MAX_PUFFS = 900; // 8 sleds at ~110 each through snow at boost speed
 export const MAX_SPARKS = 300; // 8 sleds at ~35 each
@@ -15,7 +15,7 @@ const SPARK_SIZE = [0.08, 0.14];
 const GRAVITY = 5; // m/s²: less than a stone's, as snow drifts
 const DRAG = 2; // per second, of their speed
 
-type Puff = {
+export type Puff = {
   position: THREE.Vector3;
   velocity: THREE.Vector3;
   age: number;
@@ -23,9 +23,9 @@ type Puff = {
   size: number;
   color: THREE.Color; // sparks only
 };
-type Pool = { puffs: Puff[]; next: number };
+export type Pool = { puffs: Puff[]; next: number };
 
-const pool = (size: number): Pool => ({
+export const pool = (size: number): Pool => ({
   puffs: Array.from({ length: size }, () => ({
     position: new THREE.Vector3(),
     velocity: new THREE.Vector3(),
@@ -39,7 +39,15 @@ const pool = (size: number): Pool => ({
 export const snow = pool(MAX_PUFFS);
 export const sparkPool = pool(MAX_SPARKS);
 
-const random = (range: number[]) => THREE.MathUtils.randFloat(range[0], range[1]);
+export const random = (range: number[]) => THREE.MathUtils.randFloat(range[0], range[1]);
+
+/** The pool's oldest particle, to be started again. */
+export function oldest(from: Pool) {
+  const p = from.puffs[from.next];
+  from.next = (from.next + 1) % from.puffs.length;
+  p.age = 0;
+  return p;
+}
 
 // The pool's oldest particle, started at the back of one runner or the
 // other; and which side that was (±1).
@@ -49,15 +57,13 @@ function fromRunner(
   heading: THREE.Vector3,
   side: THREE.Vector3
 ) {
-  const p = from.puffs[from.next];
-  from.next = (from.next + 1) % from.puffs.length;
+  const p = oldest(from);
   const outwards = Math.random() < 0.5 ? -1 : 1;
   p.position
     .copy(position)
     .addScaledVector(heading, -0.55)
     .addScaledVector(side, 0.2 * outwards);
   p.position.y += 0.05;
-  p.age = 0;
   return { p, outwards };
 }
 
@@ -122,14 +128,18 @@ export function sparks(
 
 /** Moves the particles on by dt seconds. */
 export function updatePuffs(dt: number) {
-  const drag = Math.exp(-DRAG * dt);
-  for (const { puffs } of [snow, sparkPool]) {
-    for (const p of puffs) {
-      if (p.age >= p.life) continue;
-      p.age += dt;
-      p.velocity.multiplyScalar(drag);
-      p.velocity.y -= GRAVITY * dt;
-      p.position.addScaledVector(p.velocity, dt);
-    }
+  move(snow, dt, GRAVITY, DRAG);
+  move(sparkPool, dt, GRAVITY, DRAG);
+}
+
+/** Moves one pool's particles on: gravity in m/s², drag per second. */
+export function move(from: Pool, dt: number, gravity: number, drag: number) {
+  const slowing = Math.exp(-drag * dt);
+  for (const p of from.puffs) {
+    if (p.age >= p.life) continue;
+    p.age += dt;
+    p.velocity.multiplyScalar(slowing);
+    p.velocity.y -= gravity * dt;
+    p.position.addScaledVector(p.velocity, dt);
   }
 }

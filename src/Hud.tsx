@@ -5,26 +5,38 @@ import { LAPS, useRace } from "./raceState";
 
 /**
  * Top left: lap and place in a race, and the item held. In a race, the
- * countdown, warnings, a map of the loop, and the result at the finish too.
+ * countdown, warnings, a map of the loop, and the results at the finish
+ * too. Through the flyover, only how to skip it.
  */
 export function Hud({ onRestart }: { onRestart: () => void }) {
   const race = useRace();
+  if (race.on && race.phase === "intro") {
+    return <div className="hud-hint">Press any key to skip</div>;
+  }
+  const finished = race.phase === "finished";
 
   return (
     <>
-      <div className="hud-left">
-        {race.on && (
-          <div className="hud-panel">
-            <div>
-              Lap {race.lap}/{LAPS}
+      {/* at the finish, the results take their place */}
+      {!finished && (
+        <div className="hud-left">
+          {race.on && (
+            <div className="hud-panel">
+              <div>
+                Lap {race.lap}/{LAPS}
+              </div>
+              <div>
+                {/* keyed, so a new place plays its pop again */}
+                <span key={race.place} className="hud-place">
+                  {ordinal(race.place)}
+                </span>{" "}
+                of {race.racers}
+              </div>
             </div>
-            <div>
-              {ordinal(race.place)} of {race.racers}
-            </div>
-          </div>
-        )}
-        <ItemSlot />
-      </div>
+          )}
+          <ItemSlot />
+        </div>
+      )}
       {race.phase === "countdown" && race.countdown > 0 && (
         <div className="countdown">{race.countdown}</div>
       )}
@@ -37,13 +49,27 @@ export function Hud({ onRestart }: { onRestart: () => void }) {
         </div>
       )}
       {race.on && <Minimap />}
-      {race.phase === "finished" && (
+      {finished && (
         <div className="race-result">
           <div className="menu" role="status">
             <p>
               You finished {ordinal(race.place)} of {race.racers} in{" "}
               {formatTime(race.time)}.
             </p>
+            <table className="results">
+              <tbody>
+                {race.results.map((row, i) => (
+                  <tr key={row.name} className={row.player ? "results-you" : undefined}>
+                    <td>{ordinal(i + 1)}</td>
+                    <td>
+                      <span className="swatch" style={{ background: row.color }} />
+                      {row.name}
+                    </td>
+                    <td>{row.time === undefined ? "–" : formatTime(row.time)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
             <button className="primary" onClick={onRestart}>
               Race again
             </button>

@@ -41,6 +41,7 @@ export type RacerFrame = {
   position: THREE.Vector3;
   heading: THREE.Vector3; // on the ground plane, unit length
   jumped: boolean; // left the ground this frame
+  landed: number; // m/s it was falling, if it landed this frame; else 0
   boosting: boolean;
   drift: number; // the way it's drifting (1 left, -1 right), or 0
   driftReady: boolean; // drifting, and letting go now would boost
@@ -205,6 +206,7 @@ export function Racer({
           position: flying.position,
           heading,
           jumped: false,
+          landed: 0,
           boosting: true,
           drift: 0,
           driftReady: false,
@@ -248,6 +250,8 @@ export function Racer({
     jumpLock.current = Math.max(0, jumpLock.current - dt);
     const under = rideOn(position.x, position.z, position.y + STEP_UP);
     const height = position.y - under.y; // of the runners above it
+    const wasGrounded = grounded.current;
+    const falling = -body.linvel().y;
     grounded.current =
       jumpLock.current === 0 &&
       under.normal.y >= MIN_GROUND_NORMAL_Y &&
@@ -266,6 +270,7 @@ export function Racer({
     }
     body.setTranslation(position, true);
     const ground = grounded.current ? under.normal : null;
+    const landed = grounded.current && !wasGrounded ? Math.max(0, falling) : 0;
 
     // A sled that's been hit spins, whatever it's told. Otherwise it may
     // drift, and a pad, an item, a slipstream or the end of a drift boosts
@@ -425,6 +430,7 @@ export function Racer({
       position,
       heading,
       jumped: jump,
+      landed,
       boosting,
       drift: d?.way ?? 0,
       driftReady,
