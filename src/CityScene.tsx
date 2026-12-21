@@ -380,8 +380,8 @@ type Gift = {
 };
 
 // In a race, a present comes back this many seconds after it's taken, so
-// there are presents to collect on every lap.
-const PRESENT_RESPAWN = 15;
+// the sleds behind find presents too.
+const PRESENT_RESPAWN = 4;
 
 const Gifts = ({
   points,

@@ -62,9 +62,12 @@ const GIFT_HEIGHT = 0.4;
 const TRACK_STEP = 2; // metres between track points
 const START_LINE_AT = 8; // metres along the track
 const TRACK_GIFT_SPACING = 12; // metres along the track between presents
-// In a race presents give items and come back, so fewer: about one every
-// two seconds at racing speed.
-const RACE_GIFT_SPACING = 40;
+// In a race presents give items and come back, and each spot is a row
+// across the road, a present every GIFT_ROW_GAP, so a sled at the back of
+// the pack still finds one. A row about every five seconds at racing speed.
+const RACE_GIFT_SPACING = 120;
+const GIFT_ROW_GAP = 3; // metres
+const MAX_GIFT_ROW = 4;
 // presents weave this far either side of the centreline, over this length
 const GIFT_WEAVE = 1.5;
 const GIFT_WEAVE_LENGTH = 60;
@@ -234,7 +237,12 @@ export function layoutCity(
   // over the central half of the site.
   const giftSpots = track
     ? course
-      ? trackGiftSpots(track.points, RACE_GIFT_SPACING, gridLength())
+      ? trackGiftSpots(
+          track.points,
+          RACE_GIFT_SPACING,
+          gridLength(),
+          giftRow(course.width)
+        )
       : trackGiftSpots(track.points, TRACK_GIFT_SPACING, 0)
     : spots(box, 0.5, GIFT_SPACING, MAX_GIFT_SPOTS);
   const gifts: THREE.Vector3[] = [];
@@ -446,13 +454,15 @@ function roadWidth(
 /**
  * Spots for presents every `every` metres from just past the start line,
  * swinging GIFT_WEAVE either side of the centreline on a sine wave so the
- * line through them weaves. None in the last `keepClear` metres (a race's
- * grid).
+ * line through them weaves; or, given `row` (metres left of the
+ * centreline), a row across the road at each. None in the last
+ * `keepClear` metres (a race's grid).
  */
 function trackGiftSpots(
   points: THREE.Vector3[],
   every: number,
-  keepClear: number
+  keepClear: number,
+  row?: number[]
 ): [number, number][] {
   const length = (points.length - 1) * TRACK_STEP;
   const spacing = Math.max(every, length / MAX_GIFT_SPOTS);
@@ -460,14 +470,28 @@ function trackGiftSpots(
   for (let d = START_LINE_AT + spacing; d < length - keepClear; d += spacing) {
     const i = Math.round(d / TRACK_STEP);
     const yaw = yawAlong(points, i);
-    const side = GIFT_WEAVE * Math.sin((2 * Math.PI * d) / GIFT_WEAVE_LENGTH);
+    const sides = row ?? [
+      GIFT_WEAVE * Math.sin((2 * Math.PI * d) / GIFT_WEAVE_LENGTH),
+    ];
     // (cos yaw, -sin yaw) is square to the heading (sin yaw, cos yaw)
-    result.push([
-      points[i].x + Math.cos(yaw) * side,
-      points[i].z - Math.sin(yaw) * side,
-    ]);
+    for (const side of sides) {
+      result.push([
+        points[i].x + Math.cos(yaw) * side,
+        points[i].z - Math.sin(yaw) * side,
+      ]);
+    }
   }
   return result;
+}
+
+// A row of presents GIFT_ROW_GAP apart, centred on the road
+function giftRow(width: number) {
+  const n = Math.floor(width / GIFT_ROW_GAP);
+  const count = THREE.MathUtils.clamp(n, 1, MAX_GIFT_ROW);
+  return Array.from(
+    { length: count },
+    (_, i) => (i - (count - 1) / 2) * GIFT_ROW_GAP
+  );
 }
 
 // the direction of travel at points[i], as a yaw
