@@ -128,7 +128,7 @@ export const CityScene = ({
         setRaceNote(
           centre || roads.length === 0
             ? layout.raceNote
-            : "No race: Giraffe didn't say where the city model sits on the map, so the drawn roads can't be placed on it."
+            : "No race: Giraffe didn't send the project's origin, so the drawn roads can't be placed on the city model."
         );
         setStep("layout", "done");
 

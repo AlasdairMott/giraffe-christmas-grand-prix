@@ -73,7 +73,7 @@ export const hasFailed = (s: LoadingState) =>
 // Asks Giraffe for the city model once; later calls share the same request.
 // Called as soon as the page mounts so the transfer overlaps asset loading.
 // fresh: ask again (the drawing changed), and reset the city steps.
-let modelRequest: Promise<ArrayBuffer> | undefined;
+let modelRequest: Promise<string | ArrayBuffer> | undefined;
 export const requestModel = (fresh = false) => {
   if (fresh) {
     modelRequest = undefined;
@@ -89,8 +89,11 @@ export const requestModel = (fresh = false) => {
     update({ modelRequestedAt: performance.now() });
     setStep("model", "active");
     try {
-      const raw = (await rpc.invoke("getGltf")) as ArrayBuffer;
-      update({ modelBytes: raw.byteLength });
+      // glTF JSON (buffers inline as base64) from Giraffe now; binary
+      // .glb from older versions and the test page
+      const raw = (await rpc.invoke("getGltf")) as string | ArrayBuffer;
+      // a JSON glTF is ASCII, so its length is its size in bytes
+      update({ modelBytes: typeof raw === "string" ? raw.length : raw.byteLength });
       setStep("model", "done");
       return raw;
     } catch (e) {

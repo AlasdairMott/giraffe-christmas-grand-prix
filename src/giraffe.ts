@@ -1,9 +1,10 @@
-import { giraffeState, rpc } from "@gi-nx/iframe-sdk";
+import { giraffeState } from "@gi-nx/iframe-sdk";
 import { useSyncExternalStore } from "react";
 import * as THREE from "three";
 
 // What the game reads from Giraffe besides the city model: the drawn roads,
-// where the model sits on the map, and when the drawing changes.
+// where the model sits on the map (the project's origin), and when the
+// drawing changes.
 //
 // Giraffe pushes the project's drawn features ("rawSections") to the iframe
 // whenever they change; giraffeState keeps the latest copy.
@@ -115,29 +116,34 @@ export function getRoads(): Road[] {
   return roads;
 }
 
-// Giraffe's answer can take a moment; past this, play on without a track
+// Giraffe sends the origin with the drawing when the app opens; past this,
+// play on without a track
 const CENTRE_TIMEOUT = 5000;
 
 /**
- * The lng/lat the city model is centred on. Undefined outside Giraffe, or
- * if it doesn't answer in time.
+ * The lng/lat the city model is centred on: the project's origin. Giraffe
+ * builds its 3D scene around it, and getGltf exports the scene in those
+ * coordinates. Undefined outside Giraffe, if it doesn't arrive in time, or
+ * if the project has no origin: Giraffe then centres the scene on wherever
+ * the map was when it loaded, which the app can't see.
  */
-export async function getModelCentre(): Promise<[number, number] | undefined> {
-  const timeout = new Promise<undefined>((resolve) =>
-    setTimeout(() => resolve(undefined), CENTRE_TIMEOUT)
-  );
-  const answer = rpc
-    .invoke("getSceneTransform")
-    .then((raw: unknown) => {
-      // sent as a JSON string or as an object, depending on the version
-      const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
-      const centre = (parsed as { centerLngLat?: unknown })?.centerLngLat;
-      return Array.isArray(centre) && centre.length === 2
-        ? (centre as [number, number])
-        : undefined;
-    })
-    .catch(() => undefined);
-  return Promise.race([answer, timeout]);
+export function getModelCentre(): Promise<[number, number] | undefined> {
+  // undefined until Giraffe sends it; null if the project has none
+  const read = () => giraffeState.get("projectOrigin");
+  const centre = (origin: ReturnType<typeof read>) =>
+    Array.isArray(origin) && origin.length === 2
+      ? ([origin[0], origin[1]] as [number, number])
+      : undefined;
+  if (read() !== undefined) return Promise.resolve(centre(read()));
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      giraffeState.removeListener(listener);
+      resolve(centre(read()));
+    };
+    const timer = setTimeout(finish, CENTRE_TIMEOUT);
+    const listener = giraffeState.addListener(["projectOrigin"], finish);
+  });
 }
 
 const EARTH_CIRCUMFERENCE = 40_075_016.686; // metres, round the equator
