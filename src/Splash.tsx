@@ -2,6 +2,7 @@ import splash from "/splash.svg";
 import { useProgress } from "@react-three/drei";
 import { Suspense, cloneElement, useEffect, useState } from "react";
 import {
+  LABELS,
   STEPS,
   Status,
   Step,
@@ -10,14 +11,6 @@ import {
   requestModel,
   useLoading,
 } from "./loading";
-
-const LABELS: Record<Step, string> = {
-  assets: "Textures and models",
-  model: "City model from Giraffe",
-  parse: "Reading the city model",
-  layout: "Placing trees and presents",
-  physics: "Building collision",
-};
 
 const MARKS: Record<Status, string> = {
   pending: "○",

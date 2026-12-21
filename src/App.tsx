@@ -10,9 +10,10 @@ import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
 import { PhysicsScene } from "./PhysicsScene";
 import Intro from "./Splash";
+import { CityReload } from "./CityReload";
 import { Controls } from "./enums";
 import { toggleFullscreen } from "./fullscreen";
-import { setStep } from "./loading";
+import { CITY_STEPS, setStep, useLoading } from "./loading";
 import { MenuView, PauseButton, PauseMenu } from "./PauseMenu";
 import * as THREE from "three";
 
@@ -50,6 +51,15 @@ function App({ started = false }: { started?: boolean }) {
   const paused = menu !== "closed";
   // bumped to send the sled back to the start
   const [resets, setResets] = useState(0);
+  // bumped to load the city again from Giraffe
+  const [cityVersion, setCityVersion] = useState(0);
+  const loading = useLoading();
+  const reloading =
+    cityVersion > 0 &&
+    CITY_STEPS.some((step) =>
+      ["pending", "active"].includes(loading.status[step])
+    );
+  const reloadCity = () => setCityVersion((n) => n + 1);
   // set while our own toggle is leaving fullscreen, so that doesn't pause
   const leavingFullscreen = useRef(false);
 
@@ -112,13 +122,22 @@ function App({ started = false }: { started?: boolean }) {
         {/* Everything that loads sits in this one boundary, so its
             children mount together once the last file arrives */}
         <Suspense fallback={null}>
-          <PhysicsScene paused={paused} resets={resets} />
+          <PhysicsScene
+            paused={paused}
+            resets={resets}
+            cityVersion={cityVersion}
+          />
           <Environment preset="forest" background={false} />
           <Music playing={started} />
           <AssetsLoaded />
         </Suspense>
       </Canvas>
-      {started && !paused && <PauseButton onClick={() => setMenu("pause")} />}
+      {started && !paused && (
+        <>
+          <PauseButton onClick={() => setMenu("pause")} />
+          <CityReload version={cityVersion} onReload={reloadCity} />
+        </>
+      )}
       {paused && (
         <PauseMenu
           view={menu}
@@ -128,6 +147,14 @@ function App({ started = false }: { started?: boolean }) {
             setMenu("closed");
           }}
           onFullscreen={fullscreen}
+          onReloadCity={
+            reloading
+              ? undefined
+              : () => {
+                  reloadCity();
+                  setMenu("closed");
+                }
+          }
         />
       )}
     </>

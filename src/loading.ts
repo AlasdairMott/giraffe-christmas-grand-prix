@@ -16,6 +16,17 @@ export type Status = "pending" | "active" | "done" | "failed";
 
 export const STEPS: Step[] = ["assets", "model", "parse", "layout", "physics"];
 
+export const LABELS: Record<Step, string> = {
+  assets: "Textures and models",
+  model: "City model from Giraffe",
+  parse: "Reading the city model",
+  layout: "Placing trees and presents",
+  physics: "Building collision",
+};
+
+// the steps that run again when the city is reloaded
+export const CITY_STEPS: Step[] = ["model", "parse", "layout", "physics"];
+
 type LoadingState = {
   status: Record<Step, Status>;
   modelRequestedAt?: number; // ms, for the "waiting 4s" counter
@@ -61,8 +72,19 @@ export const hasFailed = (s: LoadingState) =>
 
 // Asks Giraffe for the city model once; later calls share the same request.
 // Called as soon as the page mounts so the transfer overlaps asset loading.
+// fresh: ask again (the drawing changed), and reset the city steps.
 let modelRequest: Promise<ArrayBuffer> | undefined;
-export const requestModel = () => {
+export const requestModel = (fresh = false) => {
+  if (fresh) {
+    modelRequest = undefined;
+    update({
+      status: {
+        ...state.status,
+        ...Object.fromEntries(CITY_STEPS.map((step) => [step, "pending"])),
+      },
+      error: undefined,
+    });
+  }
   modelRequest ??= (async () => {
     update({ modelRequestedAt: performance.now() });
     setStep("model", "active");

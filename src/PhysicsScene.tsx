@@ -4,18 +4,20 @@ import { useEffect, useState } from "react";
 import { Controls } from "./enums";
 import { CityScene } from "./CityScene";
 import { CarController } from "./CarController";
-import * as THREE from "three";
+import type { Placement } from "./layout";
 
 export const PhysicsScene = ({
   paused,
   resets,
+  cityVersion,
 }: {
   paused: boolean;
   resets: number; // each change sends the sled back to the start
+  cityVersion: number; // each change reloads the city from Giraffe
 }) => {
   const [sub] = useKeyboardControls<Controls>();
   const [isDebug, setIsDebug] = useState(false);
-  const [spawn, setSpawn] = useState<THREE.Vector3>();
+  const [spawn, setSpawn] = useState<Placement>();
 
   useEffect(() => {
     sub(
@@ -30,7 +32,7 @@ export const PhysicsScene = ({
 
   return (
     <Physics timeStep="vary" debug={isDebug} paused={paused}>
-      <CityScene onSpawn={setSpawn} />
+      <CityScene onSpawn={setSpawn} version={cityVersion} />
       <CarController spawn={spawn} paused={paused} resets={resets} />
     </Physics>
   );

@@ -19,11 +19,13 @@ export function PauseMenu({
   setView,
   onReset,
   onFullscreen,
+  onReloadCity,
 }: {
   view: "pause" | "help";
   setView: (view: MenuView) => void;
   onReset: () => void;
   onFullscreen: () => void;
+  onReloadCity?: () => void; // undefined while a reload is running
 }) {
   const isFullscreen = useIsFullscreen();
 
@@ -36,6 +38,9 @@ export function PauseMenu({
             Resume
           </button>
           <button onClick={onReset}>Back to start</button>
+          <button onClick={onReloadCity} disabled={!onReloadCity}>
+            {onReloadCity ? "Reload city from Giraffe" : "Reloading city"}
+          </button>
           <button onClick={onFullscreen} disabled={!canFullscreen()}>
             {isFullscreen ? "Exit fullscreen" : "Fullscreen"}
           </button>

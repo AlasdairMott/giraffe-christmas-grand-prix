@@ -18,16 +18,17 @@ import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { Controls } from "./enums";
+import type { Placement } from "./layout";
 import { Sled } from "./Sled";
 
-const DEFAULT_SPAWN = new THREE.Vector3(0, 3, 0);
+const DEFAULT_SPAWN: Placement = { position: new THREE.Vector3(0, 3, 0), yaw: 0 };
 
 export function CarController({
   spawn,
   paused = false,
   resets = 0,
 }: {
-  spawn?: THREE.Vector3;
+  spawn?: Placement;
   paused?: boolean;
   resets?: number; // each change sends the sled back to the start
 }) {
@@ -46,7 +47,7 @@ export function CarController({
   // while the sled is still within GROUND_CLEARANCE of where it left
   const jumpLock = useRef(0);
 
-  // put the sled at the spawn point, at rest and upright
+  // put the sled at the spawn point, at rest, upright and facing its way
   const respawn = () => {
     const body = rigidBody.current;
     if (!body) {
@@ -54,14 +55,18 @@ export function CarController({
     }
     body.setAngvel({ x: 0, y: 0, z: 0 }, true);
     body.setLinvel({ x: 0, y: 0, z: 0 }, true);
-    const point = spawn ?? DEFAULT_SPAWN;
-    body.setTranslation(point, true);
-    body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
+    const { position, yaw } = spawn ?? DEFAULT_SPAWN;
+    body.setTranslation(position, true);
+    body.setRotation(new THREE.Quaternion().setFromAxisAngle(UP, yaw), true);
     body.resetForces(true);
     body.resetTorques(true);
-    // snap the camera behind (heading is +z after the reset) rather than
-    // letting it fly in from wherever it was, through the buildings
-    camera.current?.position.set(point.x, point.y + 2, point.z - 5);
+    // snap the camera behind rather than letting it fly in from wherever it
+    // was, through the buildings
+    const heading = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+    camera.current?.position
+      .copy(position)
+      .addScaledVector(heading, -5)
+      .add(new THREE.Vector3(0, 2, 0));
   };
   const respawnRef = useRef(respawn);
   respawnRef.current = respawn;
@@ -238,7 +243,7 @@ export function CarController({
         ref={rigidBody}
         includeInvisible
         density={2.0}
-        position={DEFAULT_SPAWN}
+        position={DEFAULT_SPAWN.position}
         angularDamping={0.9}
         // Continuous collision detection: sweeps the sled's motion between
         // steps. Terrain and buildings are zero-thickness triangle meshes, and

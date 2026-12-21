@@ -13,8 +13,9 @@ import {
   Trimesh,
   worldTrimesh,
 } from "./utils";
+import { getModelCentre, getRoads, toGamePlan } from "./giraffe";
 import { nextPaint, requestModel, setStep, Step } from "./loading";
-import { CityLayout, layoutCity } from "./layout";
+import { CityLayout, layoutCity, Placement } from "./layout";
 import { Trees } from "./Trees";
 
 export const SCALE = 15;
@@ -24,9 +25,13 @@ const FLOOR_SIZE = 1000;
 
 export const CityScene = ({
   onSpawn,
+  version,
 }: {
   // where the sled should start, once the city has loaded
-  onSpawn: (spawn: THREE.Vector3) => void;
+  onSpawn: (spawn: Placement) => void;
+  // bumped to load the city again from Giraffe; the old city stays until
+  // the new one is ready
+  version: number;
 }) => {
   const [city, setCity] = useState<{
     meshes: THREE.Mesh[];
@@ -57,7 +62,9 @@ export const CityScene = ({
     // next await and the second carries on (the model request is shared)
     let cancelled = false;
     (async () => {
-      const raw = await requestModel().catch(() => undefined);
+      // where the model sits on the map, to place drawn roads on it
+      const centreRequest = getModelCentre();
+      const raw = await requestModel(version > 0).catch(() => undefined);
       if (cancelled || !raw) return; // a failed request is shown by the splash
 
       let step: Step = "parse";
@@ -87,7 +94,20 @@ export const CityScene = ({
         group.scale.setScalar(SCALE);
         group.rotation.copy(CITY_ROTATION);
         group.updateMatrixWorld(true);
-        const layout = layoutCity(meshes);
+        const centre = await centreRequest;
+        if (cancelled) return;
+        // read even without a centre: it marks this drawing as laid out
+        const roads = getRoads();
+        const layout = layoutCity(
+          meshes,
+          centre
+            ? roads.map((road) =>
+                road.coordinates.map((lngLat) =>
+                  toGamePlan(lngLat, centre, SCALE)
+                )
+              )
+            : []
+        );
         setStep("layout", "done");
 
         // the colliders are created when React mounts the city below; the
@@ -110,7 +130,17 @@ export const CityScene = ({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [version]);
+
+  // free the previous city's GPU buffers once a reload has replaced it
+  useEffect(() => {
+    if (!city) return;
+    return () =>
+      city.meshes.forEach((mesh) => {
+        mesh.geometry.dispose();
+        [mesh.material].flat().forEach((material) => material.dispose());
+      });
+  }, [city]);
 
   // Runs after CityColliders has created the colliders (children's effects
   // run first); one more frame for the physics world to include them.
@@ -135,6 +165,9 @@ export const CityScene = ({
           <Trees trees={city.layout.trees} />
           <Ramps ramps={city.layout.ramps} />
           <Gifts points={city.layout.gifts} />
+          {city.layout.track && (
+            <StartLine placement={city.layout.track.startLine} />
+          )}
         </>
       )}
       <RigidBody type="fixed" colliders={false}>
@@ -201,6 +234,40 @@ function CityColliders({ shapes }: { shapes: Trimesh[] }) {
   }, [world, rapier, shapes]);
   return null;
 }
+
+// A chequered strip across the track, laid on the ground.
+const START_LINE_WIDTH = 8; // metres across the track
+const START_LINE_DEPTH = 1.6;
+const START_LINE_TEXTURE = (() => {
+  // 10 × 2 squares of 0.8m
+  const columns = 10;
+  const rows = 2;
+  const data = new Uint8Array(columns * rows * 4);
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < columns; x++) {
+      const shade = (x + y) % 2 === 0 ? 245 : 25;
+      data.set([shade, shade, shade, 255], (y * columns + x) * 4);
+    }
+  }
+  const texture = new THREE.DataTexture(data, columns, rows);
+  texture.magFilter = THREE.NearestFilter;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+})();
+
+const StartLine = ({ placement }: { placement: Placement }) => (
+  <group position={placement.position} rotation-y={placement.yaw}>
+    <mesh rotation-x={-Math.PI / 2} position-y={0.03} receiveShadow>
+      <planeGeometry args={[START_LINE_WIDTH, START_LINE_DEPTH]} />
+      <meshStandardMaterial
+        map={START_LINE_TEXTURE}
+        polygonOffset
+        polygonOffsetFactor={-4}
+      />
+    </mesh>
+  </group>
+);
 
 // Sizes in game-world metres; the sled is about 1.7m long.
 const RAMP_WIDTH = 4;
