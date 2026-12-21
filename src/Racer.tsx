@@ -18,6 +18,7 @@ export type RacerFrame = {
   body: RapierRigidBody;
   position: THREE.Vector3;
   heading: THREE.Vector3; // on the ground plane, unit length
+  jumped: boolean; // left the ground this frame
   dt: number;
 };
 
@@ -127,7 +128,7 @@ export function Racer({
       }
     }
 
-    onFrame?.({ body, position, heading, dt });
+    onFrame?.({ body, position, heading, jumped: jump, dt });
   });
 
   return (

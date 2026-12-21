@@ -13,9 +13,17 @@ import {
   Trimesh,
   worldTrimesh,
 } from "./utils";
-import { getModelCentre, getRoads, toGamePlan } from "./giraffe";
+import {
+  getModelCentre,
+  getRoads,
+  metresPerUnit,
+  toGamePlan,
+} from "./giraffe";
+import { setRaceNote } from "./raceState";
 import { nextPaint, requestModel, setStep, Step } from "./loading";
+import { addBoost, PRESENT_BOOST } from "./boost";
 import { CityLayout, layoutCity, Placement } from "./layout";
+import { playPresent } from "./sfx";
 import { Trees } from "./Trees";
 
 export const SCALE = 15;
@@ -109,7 +117,13 @@ export const CityScene = ({
                   toGamePlan(lngLat, centre, SCALE)
                 )
               )
-            : []
+            : [],
+          centre ? metresPerUnit(centre, SCALE) : 1
+        );
+        setRaceNote(
+          centre || roads.length === 0
+            ? layout.raceNote
+            : "No race: Giraffe didn't say where the city model sits on the map, so the drawn roads can't be placed on it."
         );
         setStep("layout", "done");
 
@@ -167,7 +181,11 @@ export const CityScene = ({
           <CityColliders shapes={city.colliders} />
           <Trees trees={city.layout.trees} />
           <Ramps ramps={city.layout.ramps} />
-          <Gifts key={round} points={city.layout.gifts} />
+          <Gifts
+            key={round}
+            points={city.layout.gifts}
+            respawn={city.layout.course ? PRESENT_RESPAWN : undefined}
+          />
           {city.layout.track && (
             <StartLine
               placement={city.layout.track.startLine}
@@ -340,13 +358,24 @@ type Gift = {
   rotation: number;
 };
 
-const bellSound = new Audio("/bell.mp3");
-// bellSound.volume = 1.0;
+// In a race, a present comes back this many seconds after it's taken, so
+// there are presents to fill the boost meter on every lap.
+const PRESENT_RESPAWN = 15;
 
-const Gifts = ({ points }: { points: THREE.Vector3[] }) => {
+const Gifts = ({
+  points,
+  respawn,
+}: {
+  points: THREE.Vector3[];
+  respawn?: number; // seconds until a taken present comes back; never if unset
+}) => {
   const [giftLocations, setGiftLocations] = useState<Gift[]>([]);
   const [collected, setCollected] = useState<CollectedGift[]>([]);
-  // const bellSoundRef = useRef<THREE.PositionalAudio>(null);
+  const timers = useRef(new Set<number>());
+  useEffect(() => {
+    const pending = timers.current;
+    return () => pending.forEach((id) => clearTimeout(id));
+  }, []);
 
   useEffect(() => {
     setGiftLocations(
@@ -365,7 +394,6 @@ const Gifts = ({ points }: { points: THREE.Vector3[] }) => {
       {giftLocations.map((gift) => {
         return (
           <group key={gift.index} position={gift.location}>
-            {/* <PositionalAudio ref={bellSoundRef} url="/bell.mp3" /> */}
             <CuboidCollider
               sensor
               onIntersectionEnter={({ other }) => {
@@ -375,14 +403,23 @@ const Gifts = ({ points }: { points: THREE.Vector3[] }) => {
                   | undefined;
                 if (!owner?.player) return;
 
-                // if bellSOund is already playing, stop it and play again
-                bellSound.pause();
-                bellSound.currentTime = 0;
-                bellSound.play();
-
+                playPresent();
+                addBoost(PRESENT_BOOST);
                 setGiftLocations((giftLocations) =>
                   giftLocations.filter((g) => g.index !== gift.index)
                 );
+                if (respawn !== undefined) {
+                  // counts paused time too
+                  const id = window.setTimeout(() => {
+                    timers.current.delete(id);
+                    setGiftLocations((giftLocations) =>
+                      giftLocations.some((g) => g.index === gift.index)
+                        ? giftLocations
+                        : [...giftLocations, gift]
+                    );
+                  }, respawn * 1000);
+                  timers.current.add(id);
+                }
                 setCollected((collected) =>
                   collected.some((c) => c.gift.index === gift.index)
                     ? collected

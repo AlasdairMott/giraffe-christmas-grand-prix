@@ -1,5 +1,5 @@
 import { canFullscreen, useIsFullscreen } from "./fullscreen";
-import { LAPS, OPPONENTS } from "./raceState";
+import { LAPS, OPPONENTS, useRaceNote } from "./raceState";
 
 export type MenuView = "closed" | "pause" | "help";
 
@@ -7,7 +7,7 @@ const controls = (racing: boolean): [string, string][] => [
   ["W or ↑", "Forward"],
   ["S or ↓", "Brake, then reverse"],
   ["A D or ← →", "Steer"],
-  ["Shift", "Boost"],
+  ["Shift", "Boost, while the meter lasts"],
   ["Space", "Jump"],
   ["R", racing ? "Back on the road" : "Back to start"],
   ["F", "Fullscreen"],
@@ -31,6 +31,7 @@ export function PauseMenu({
   onReloadCity?: () => void; // undefined while a reload is running
 }) {
   const isFullscreen = useIsFullscreen();
+  const raceNote = useRaceNote();
 
   return (
     <div className="menu-backdrop">
@@ -55,6 +56,8 @@ export function PauseMenu({
               The page this game is shown in doesn't allow fullscreen.
             </p>
           )}
+          {raceNote && <p className="menu-note">{raceNote}</p>}
+          <p className="menu-note">{buildStamp()}</p>
         </div>
       ) : (
         <div className="menu" role="dialog" aria-label="Help">
@@ -62,13 +65,14 @@ export function PauseMenu({
           {racing ? (
             <p>
               Race {LAPS} laps of the road you drew, against {OPPONENTS} other
-              sleds. Collect presents on the way.
+              sleds. Presents fill your boost meter, and come back after a
+              while.
             </p>
           ) : (
             <p>
-              Drive around the city and collect the presents. Draw a road in
-              Giraffe that ends where it starts, reload, and you can race laps
-              of it.
+              Drive around the city and collect the presents. Each one fills
+              your boost meter. Draw a road in Giraffe that ends where it
+              starts, reload, and you can race laps of it.
             </p>
           )}
           <dl className="controls">
@@ -86,6 +90,19 @@ export function PauseMenu({
       )}
     </div>
   );
+}
+
+// which version is running: the commit and when it was built
+function buildStamp() {
+  const time = new Date(__BUILD_TIME__).toLocaleString(undefined, {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return import.meta.env.DEV
+    ? `Dev server on ${__BUILD_COMMIT__}, started ${time}`
+    : `Build ${__BUILD_COMMIT__}, ${time}`;
 }
 
 export function PauseButton({ onClick }: { onClick: () => void }) {

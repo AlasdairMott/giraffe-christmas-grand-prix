@@ -51,10 +51,11 @@ const STEER_GAIN = 2.5; // full lock when the target is ~23° off the nose
 const CORNER_SPEED = 12; // m/s
 // ...looking for bends this many seconds ahead at the current speed
 const BRAKE_TIME = 1;
-// Top speeds as a share of boost speed, from the front of the grid to the
-// back. The player can boost all the time, but has to judge the bends.
-const FASTEST = 0.94;
-const SLOWEST = 0.8;
+// Top speeds as a share of the player's top speed without boost, from the
+// front of the grid to the back. The player's boost comes from presents, so
+// collecting them is how to beat the front of the field.
+const FASTEST = 1.15;
+const SLOWEST = 0.9;
 const WEAVE_RATE = 0.4; // rad/s: how slowly each drifts across its lane
 // Put back on the road after RESCUE_TIME stuck or far off it.
 const STUCK_SPEED = 2; // m/s
@@ -65,7 +66,7 @@ const GO_TIME = 1; // s that "Go" stays up
 type Opponent = {
   body: RefObject<RapierRigidBody>;
   color: string;
-  skill: number; // share of boost speed on a straight
+  skill: number; // share of MAX_SPEED on a straight
   lane: number; // metres right of the centreline it keeps to
   weave: number; // metres it drifts either side of its lane
   seed: number; // where in the drift it starts
@@ -260,7 +261,7 @@ export function Race({
       bend = Math.max(bend, here.angleTo(loop.at(s + d).direction));
     }
     const wanted = THREE.MathUtils.lerp(
-      BOOST_SPEED * o.skill,
+      MAX_SPEED * o.skill,
       CORNER_SPEED,
       Math.min(bend / (Math.PI / 2), 1)
     );

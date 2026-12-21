@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { Loop } from "./loop";
-import { OPPONENTS, onCourse } from "./raceState";
+import { LAPS, OPPONENTS, onCourse } from "./raceState";
 import { topSurface } from "./topSurface";
 import type { Surface } from "./utils";
 
@@ -29,6 +29,8 @@ export type CityLayout = {
   gifts: THREE.Vector3[];
   track?: Track;
   course?: RaceCourse;
+  // a sentence on the race: which loop, or why there isn't one
+  raceNote: string;
 };
 
 // Trees and gifts are placed by spacing, not by count, so a small site and a
@@ -54,6 +56,10 @@ const GIFT_HEIGHT = 0.4;
 const TRACK_STEP = 2; // metres between track points
 const START_LINE_AT = 8; // metres along the track
 const TRACK_GIFT_SPACING = 12; // metres along the track between presents
+// In a race presents fill the boost meter and come back, so fewer: hitting
+// every one at racing speed keeps the boost going about three quarters of
+// the time.
+const RACE_GIFT_SPACING = 40;
 // presents weave this far either side of the centreline, over this length
 const GIFT_WEAVE = 1.5;
 const GIFT_WEAVE_LENGTH = 60;
@@ -76,10 +82,12 @@ type Hit = { y: number; surface: Surface | "floor" };
 
 /**
  * roads: each drawn road as points on the ground plane (x, z), in order.
+ * metres: metres on the ground per game unit, for distances in raceNote.
  */
 export function layoutCity(
   meshes: THREE.Mesh[],
-  roads: THREE.Vector2[][] = []
+  roads: THREE.Vector2[][] = [],
+  metres = 1
 ): CityLayout {
   // meshes must already have world matrices for the game world
   const box = new THREE.Box3();
@@ -108,21 +116,37 @@ export function layoutCity(
   };
   const isOpen = (hit: Hit) => hit.surface !== "building";
 
-  const longest = roads.reduce<THREE.Vector2[] | undefined>(
-    (best, road) =>
-      !best || planLength(road) > planLength(best) ? road : best,
-    undefined
-  );
-  const isLoop =
-    longest !== undefined &&
-    longest.length > 2 &&
-    longest[0].distanceTo(longest[longest.length - 1]) < LOOP_GAP &&
-    planLength(longest) >= MIN_LOOP;
+  // The race is on the longest loop; with no loop, the presents follow the
+  // longest road.
+  const measured = roads.map((line) => {
+    const length = planLength(line);
+    const gap = line[0].distanceTo(line[line.length - 1]);
+    const closed = line.length > 2 && gap <= LOOP_GAP;
+    return { line, length, gap, closed, loop: closed && length >= MIN_LOOP };
+  });
+  type Measured = (typeof measured)[number];
+  const longestOf = (list: Measured[]) =>
+    list.reduce<Measured | undefined>(
+      (best, road) => (!best || road.length > best.length ? road : best),
+      undefined
+    );
+  const longest = longestOf(measured);
+  const chosen = longestOf(measured.filter((road) => road.loop)) ?? longest;
   const track =
-    longest && planLength(longest) > START_LINE_AT
-      ? layTrack(longest, probe, isLoop)
+    chosen && chosen.length > START_LINE_AT
+      ? layTrack(chosen.line, probe, chosen.loop)
       : undefined;
-  const course = track && isLoop ? layCourse(track, probe) : undefined;
+  const course = track && chosen?.loop ? layCourse(track, probe) : undefined;
+
+  const m = (d: number) => `${Math.round(d * metres)} m`;
+  const raceNote = course
+    ? `Racing ${LAPS} laps of a ${m(course.loop.length)} loop.`
+    : !longest
+      ? "No race: there are no roads in the drawing. Draw a road that ends where it starts, then reload the city."
+      : !longest.closed
+        ? `No race: the longest road's ends are ${m(longest.gap)} apart. Ends within ${m(LOOP_GAP)} count as a loop.`
+        : `No race: the loop is ${m(longest.length)} round, and needs to be at least ${m(MIN_LOOP)}.`;
+  console.info(raceNote);
 
   // Spawn: at the back of the grid in a race, at the start of an open road,
   // or else walk out from the project origin on a Vogel (golden-angle)
@@ -188,7 +212,9 @@ export function layoutCity(
   // Gifts: along the track if there is one, else anywhere you can drive
   // over the central half of the site.
   const giftSpots = track
-    ? trackGiftSpots(track.points, course ? gridLength() : 0)
+    ? course
+      ? trackGiftSpots(track.points, RACE_GIFT_SPACING, gridLength())
+      : trackGiftSpots(track.points, TRACK_GIFT_SPACING, 0)
     : spots(box, 0.5, GIFT_SPACING, MAX_GIFT_SPOTS);
   const gifts: THREE.Vector3[] = [];
   for (const [x, z] of giftSpots) {
@@ -197,7 +223,7 @@ export function layoutCity(
     gifts.push(new THREE.Vector3(x, hit.y + GIFT_HEIGHT, z));
   }
 
-  return { floorY, spawn, trees, ramps, gifts, track, course };
+  return { floorY, spawn, trees, ramps, gifts, track, course, raceNote };
 }
 
 function layTrack(
@@ -314,17 +340,18 @@ function roadWidth(
 }
 
 /**
- * Spots for presents every TRACK_GIFT_SPACING metres from just past the
- * start line, swinging GIFT_WEAVE either side of the centreline on a sine
- * wave so the line through them weaves. None in the last `keepClear` metres
- * (a race's grid).
+ * Spots for presents every `every` metres from just past the start line,
+ * swinging GIFT_WEAVE either side of the centreline on a sine wave so the
+ * line through them weaves. None in the last `keepClear` metres (a race's
+ * grid).
  */
 function trackGiftSpots(
   points: THREE.Vector3[],
+  every: number,
   keepClear: number
 ): [number, number][] {
   const length = (points.length - 1) * TRACK_STEP;
-  const spacing = Math.max(TRACK_GIFT_SPACING, length / MAX_GIFT_SPOTS);
+  const spacing = Math.max(every, length / MAX_GIFT_SPOTS);
   const result: [number, number][] = [];
   for (let d = START_LINE_AT + spacing; d < length - keepClear; d += spacing) {
     const i = Math.round(d / TRACK_STEP);

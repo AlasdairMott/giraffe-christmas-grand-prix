@@ -83,7 +83,15 @@ export const NO_RACE: RaceView = {
 };
 
 let view = NO_RACE;
+// a sentence on the race for the pause menu: which loop, or why there isn't one
+let note = "";
 const listeners = new Set<() => void>();
+
+export function setRaceNote(next: string) {
+  if (next === note) return;
+  note = next;
+  listeners.forEach((listener) => listener());
+}
 
 export function setRace(next: RaceView) {
   const keys = Object.keys(next) as (keyof RaceView)[];
@@ -94,6 +102,15 @@ export function setRace(next: RaceView) {
 
 /** The race as it is now, for code that reads it every frame. */
 export const getRace = () => view;
+
+export const useRaceNote = () =>
+  useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => note
+  );
 
 export const useRace = () =>
   useSyncExternalStore(

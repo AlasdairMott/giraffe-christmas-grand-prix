@@ -8,7 +8,11 @@ import * as THREE from "three";
 // Giraffe pushes the project's drawn features ("rawSections") to the iframe
 // whenever they change; giraffeState keeps the latest copy.
 
-export type Road = { id: string; coordinates: [number, number][] }; // lng, lat
+export type Road = {
+  id: string;
+  coordinates: [number, number][]; // lng, lat
+  shape: string; // the GeoJSON geometry type it came from
+};
 
 // the parts of a drawn feature read here (Giraffe's full types aren't installed)
 type DrawnFeature = {
@@ -46,23 +50,40 @@ export const useDrawingChanged = () =>
   );
 
 /**
- * Drawn features of type "road" with a line geometry. Marks the current
- * drawing as the one laid out.
+ * The lines of drawn features of type "road". Giraffe draws roads as lines;
+ * a multi-line gives each of its lines, and a polygon (perhaps a road closed
+ * on itself) gives its outline. Marks the current drawing as the one laid
+ * out.
  */
 export function getRoads(): Road[] {
   const drawing = giraffeState.get("rawSections");
   usedDrawing = JSON.stringify(drawing);
   setChanged(false);
   const features = (drawing?.features ?? []) as DrawnFeature[];
-  return features.flatMap(({ geometry, properties }) => {
-    if (properties?.type !== "road" || geometry?.type !== "LineString") {
-      return [];
-    }
-    const coordinates = geometry.coordinates as [number, number][];
-    return coordinates.length >= 2
-      ? [{ id: String(properties?.id), coordinates }]
-      : [];
+  const roads = features.flatMap(({ geometry, properties }) => {
+    if (properties?.type !== "road" || !geometry) return [];
+    const c = geometry.coordinates as never;
+    const lines: [number, number][][] =
+      geometry.type === "LineString"
+        ? [c]
+        : geometry.type === "MultiLineString"
+          ? c
+          : geometry.type === "Polygon"
+            ? [(c as [number, number][][])[0]]
+            : [];
+    return lines
+      .filter((line) => Array.isArray(line) && line.length >= 2)
+      .map((coordinates) => ({
+        id: String(properties.id),
+        coordinates,
+        shape: String(geometry.type),
+      }));
   });
+  console.info(
+    `roads: ${roads.length} drawn`,
+    roads.map((road) => `${road.shape}, ${road.coordinates.length} points`)
+  );
+  return roads;
 }
 
 // Giraffe's answer can take a moment; past this, play on without a track
@@ -88,6 +109,18 @@ export async function getModelCentre(): Promise<[number, number] | undefined> {
     })
     .catch(() => undefined);
   return Promise.race([answer, timeout]);
+}
+
+const EARTH_CIRCUMFERENCE = 40_075_016.686; // metres, round the equator
+
+/**
+ * Metres on the ground per game-world unit, near the model's centre. Web
+ * Mercator stretches the map by 1 / cos(latitude), so this shrinks away
+ * from the equator: about 2.2 in Sydney, 1.6 in London.
+ */
+export function metresPerUnit(centre: [number, number], scale: number) {
+  const latitude = (centre[1] * Math.PI) / 180;
+  return (EARTH_CIRCUMFERENCE * Math.cos(latitude)) / (MERCATOR_TO_MODEL * scale);
 }
 
 /**

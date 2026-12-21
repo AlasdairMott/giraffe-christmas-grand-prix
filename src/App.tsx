@@ -16,7 +16,7 @@ import { toggleFullscreen } from "./fullscreen";
 import { CITY_STEPS, setStep, useLoading } from "./loading";
 import { MenuView, PauseButton, PauseMenu } from "./PauseMenu";
 import { useRace } from "./raceState";
-import { RaceHud } from "./RaceHud";
+import { Hud } from "./Hud";
 import * as THREE from "three";
 
 export function WrappedApp() {
@@ -141,7 +141,7 @@ function App({ started = false }: { started?: boolean }) {
         <>
           <PauseButton onClick={() => setMenu("pause")} />
           <CityReload version={cityVersion} onReload={reloadCity} />
-          <RaceHud onRestart={restart} />
+          <Hud onRestart={restart} />
         </>
       )}
       {paused && (

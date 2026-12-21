@@ -1,19 +1,27 @@
+import { BOOST_MAX, PRESENT_BOOST, useBoost } from "./boost";
 import { LAPS, useRace } from "./raceState";
 
-/** Lap and place top left; the countdown; the result at the finish. */
-export function RaceHud({ onRestart }: { onRestart: () => void }) {
+/**
+ * Top left: lap and place in a race, and the boost meter. In a race, the
+ * countdown and the result at the finish too.
+ */
+export function Hud({ onRestart }: { onRestart: () => void }) {
   const race = useRace();
-  if (!race.on) return null;
 
   return (
     <>
-      <div className="hud-race">
-        <div>
-          Lap {race.lap}/{LAPS}
-        </div>
-        <div>
-          {ordinal(race.place)} of {race.racers}
-        </div>
+      <div className="hud-left">
+        {race.on && (
+          <div className="hud-panel">
+            <div>
+              Lap {race.lap}/{LAPS}
+            </div>
+            <div>
+              {ordinal(race.place)} of {race.racers}
+            </div>
+          </div>
+        )}
+        <BoostMeter />
       </div>
       {race.phase === "countdown" && race.countdown > 0 && (
         <div className="countdown">{race.countdown}</div>
@@ -33,6 +41,22 @@ export function RaceHud({ onRestart }: { onRestart: () => void }) {
         </div>
       )}
     </>
+  );
+}
+
+function BoostMeter() {
+  const full = useBoost();
+  return (
+    <div className="hud-panel hud-boost">
+      Boost
+      <div
+        className="boost-bar"
+        // a mark for each present's worth
+        style={{ "--chunk": `${(PRESENT_BOOST / BOOST_MAX) * 100}%` } as React.CSSProperties}
+      >
+        <div style={{ width: `${full * 100}%` }} />
+      </div>
+    </div>
   );
 }
 

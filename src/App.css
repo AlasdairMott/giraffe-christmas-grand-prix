@@ -295,11 +295,18 @@ a:hover {
   font-weight: 600;
 }
 
-/* lap and place, top left */
-.hud-race {
+/* lap and place, and the boost meter, top left */
+.hud-left {
   position: absolute;
   top: 12px;
   left: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.hud-panel {
   padding: 8px 14px;
   border-radius: 8px;
   background: rgba(48, 0, 146, 0.85);
@@ -308,6 +315,38 @@ a:hover {
   font-weight: 600;
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
+}
+
+.hud-boost {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.boost-bar {
+  position: relative;
+  width: 120px;
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.2);
+  overflow: hidden;
+}
+
+.boost-bar > div {
+  height: 100%;
+  background: white;
+}
+
+/* gaps in the bar, one present apart */
+.boost-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    to right,
+    transparent 0 calc(var(--chunk) - 2px),
+    #300092 calc(var(--chunk) - 2px) var(--chunk)
+  );
 }
 
 .countdown {
